@@ -3,14 +3,21 @@ Module: crud.py
 Purpose: Database CRUD operations for Jobs, Evaluations, Application Tracker, and Q&A.
 Standards: Rule 1 (ACID Transactions), Rule 2 (Type Integrity), Rule 3 (Concise & Efficient).
 """
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from typing import List, Optional
 from sqlalchemy.orm import Session
+
+# Explicit Indian Standard Time (IST) definition for multi-tenant cloud & Docker deployment
+IST_TZ = timezone(timedelta(hours=5, minutes=30), name="IST")
+
+def get_today_ist_date():
+    """Returns today's calendar date in Indian Standard Time (IST, UTC+5:30)."""
+    return datetime.now(IST_TZ).date()
 try:
-    from app.db.models import Job, JobEvaluation, Application, ApplicationAnswer
+    from app.db.models import Job, JobEvaluation, Application, ApplicationAnswer, Feedback
     from app.schemas.match import JobMatchResult
 except ImportError:
-    from .models import Job, JobEvaluation, Application, ApplicationAnswer
+    from .models import Job, JobEvaluation, Application, ApplicationAnswer, Feedback
     from ..schemas.match import JobMatchResult
 
 def create_job(
@@ -22,11 +29,12 @@ def create_job(
     portal_name: str = "Manual",
     job_url: str = "",
     salary_range: str = "",
-    user_id: Optional[int] = None,
+    user_id: Optional[int] = 1,
 ) -> Job:
-    """Inserts a new job listing into the database, scoped to user_id."""
+    """Inserts a new job listing into the database, scoped strictly to user_id (defaults to 1)."""
+    resolved_uid = user_id if user_id is not None else 1
     job = Job(
-        user_id=user_id,
+        user_id=resolved_uid,
         job_title=job_title.strip(),
         company_name=company_name.strip(),
         job_description=job_description.strip(),
@@ -180,6 +188,8 @@ def get_jobs_history(
                 "match_score": ev.match_score if ev else None,
                 "recommendation": ev.recommendation if ev else None,
                 "status": app_rec.status if app_rec else "Saved",
+                "portal_status": app_rec.portal_status if app_rec else None,
+                "portal_updated_at": app_rec.portal_updated_at.isoformat() if app_rec and app_rec.portal_updated_at else None,
                 "applied_at": app_rec.applied_at.isoformat() if app_rec and app_rec.applied_at else None,
                 "created_at": j.created_at.isoformat() if j.created_at else None,
                 "notes": app_rec.notes if app_rec else "",
@@ -435,15 +445,15 @@ def get_detailed_analytics(db: Session, user_id: Optional[int] = None) -> dict:
         else:
             status_counts[app_status] = status_counts.get(app_status, 0) + 1
 
-        # Velocity check
+        # Velocity check (Strictly Indian Standard Time - IST)
         if app_rec and app_rec.applied_at:
             applied_time = app_rec.applied_at
             if applied_time.tzinfo is not None:
-                local_app_time = applied_time.astimezone()
+                ist_app_time = applied_time.astimezone(IST_TZ)
             else:
-                local_app_time = applied_time.replace(tzinfo=timezone.utc).astimezone()
+                ist_app_time = applied_time.replace(tzinfo=timezone.utc).astimezone(IST_TZ)
 
-            if local_app_time.date() == datetime.now().date():
+            if ist_app_time.date() == get_today_ist_date():
                 applied_today += 1
 
             if applied_time.tzinfo is None:
@@ -550,11 +560,15 @@ def get_detailed_analytics(db: Session, user_id: Optional[int] = None) -> dict:
 
 def get_applied_today_count(db: Session, target_date: Optional[datetime] = None, user_id: Optional[int] = None) -> int:
     """
-    Returns the total number of applications submitted today by this user (current local calendar day since 00:00:00).
-    Resets cleanly at midnight so that each new day starts with a fresh 0 count.
+    Returns the total number of applications submitted today by this user in Indian Standard Time (IST).
+    Resets cleanly at midnight IST (00:00:00) so each day starts with a fresh 0 count,
+    independent of whether host server or Docker container runs in UTC, Sydney, or US time.
     """
-    now_local = target_date or datetime.now()
-    today_date = now_local.date()
+    if target_date is not None:
+        today_date = target_date.date()
+    else:
+        today_date = get_today_ist_date()
+
     count = 0
     query = db.query(Application).filter(Application.status == "Applied")
     if user_id is not None:
@@ -564,12 +578,140 @@ def get_applied_today_count(db: Session, target_date: Optional[datetime] = None,
         if app.applied_at:
             app_time = app.applied_at
             if app_time.tzinfo is not None:
-                local_app_time = app_time.astimezone()
+                ist_app_time = app_time.astimezone(IST_TZ)
             else:
-                local_app_time = app_time.replace(tzinfo=timezone.utc).astimezone()
+                ist_app_time = app_time.replace(tzinfo=timezone.utc).astimezone(IST_TZ)
 
-            if local_app_time.date() == today_date:
+            if ist_app_time.date() == today_date:
                 count += 1
     return count
+
+
+# ----------------------------------------------------------------------
+# Feedback & Portfolio Testimonials Engine (Staff/Principal Engineer Standard)
+# ----------------------------------------------------------------------
+
+def create_or_update_feedback(
+    db: Session,
+    user_id: int,
+    user_name: str,
+    user_email: str,
+    rating: int,
+    category: str,
+    comment: str,
+    can_showcase: bool = True
+) -> Feedback:
+    """
+    Idempotent upsert for user feedback:
+    If the user has already submitted a review, it updates their existing review,
+    allowing them to modify their experience over time while preventing review spam.
+    """
+    clean_rating = max(1, min(5, int(rating)))
+    clean_category = (category or "General").strip().title()
+    clean_comment = comment.strip()
+
+    existing = db.query(Feedback).filter(Feedback.user_id == user_id).first()
+    if existing:
+        existing.user_name = user_name.strip()
+        existing.user_email = user_email.strip()
+        existing.rating = clean_rating
+        existing.category = clean_category
+        existing.comment = clean_comment
+        existing.can_showcase = bool(can_showcase)
+        existing.updated_at = datetime.now(timezone.utc)
+        db.commit()
+        db.refresh(existing)
+        return existing
+
+    feedback = Feedback(
+        user_id=user_id,
+        user_name=user_name.strip(),
+        user_email=user_email.strip(),
+        rating=clean_rating,
+        category=clean_category,
+        comment=clean_comment,
+        can_showcase=bool(can_showcase),
+        created_at=datetime.now(timezone.utc),
+        updated_at=datetime.now(timezone.utc),
+    )
+    db.add(feedback)
+    db.commit()
+    db.refresh(feedback)
+    return feedback
+
+
+def get_feedback_summary(db: Session, current_user_id: Optional[int] = None) -> dict:
+    """
+    Computes real-time aggregate metrics for interview presentation & Wall of Love showcase:
+    - Average star rating (e.g. 4.8 / 5.0)
+    - Total reviews count
+    - Rating breakdown (5 stars, 4 stars, etc.)
+    - Category satisfaction averages
+    - Curated list of showcase-approved testimonials
+    - Current authenticated user's review status
+    """
+    all_reviews = db.query(Feedback).order_by(Feedback.created_at.desc()).all()
+    total_reviews = len(all_reviews)
+
+    breakdown = {5: 0, 4: 0, 3: 0, 2: 0, 1: 0}
+    category_scores = {}
+    category_counts = {}
+    total_score = 0
+
+    my_feedback = None
+    testimonials = []
+
+    for f in all_reviews:
+        r = max(1, min(5, f.rating))
+        breakdown[r] += 1
+        total_score += r
+
+        cat = f.category or "General"
+        # Credit each selected category if multi-select
+        cat_items = [c.strip() for c in cat.split(",") if c.strip()]
+        for c in (cat_items if cat_items else ["General"]):
+            category_scores[c] = category_scores.get(c, 0) + r
+            category_counts[c] = category_counts.get(c, 0) + 1
+
+        if current_user_id is not None and f.user_id == current_user_id:
+            my_feedback = {
+                "id": f.id,
+                "rating": f.rating,
+                "category": f.category,
+                "comment": f.comment,
+                "can_showcase": f.can_showcase,
+                "created_at": f.created_at.isoformat() if f.created_at else "",
+            }
+
+        if f.can_showcase:
+            testimonials.append({
+                "id": f.id,
+                "user_name": f.user_name,
+                "rating": f.rating,
+                "category": f.category,
+                "comment": f.comment,
+                "created_at": f.created_at.isoformat() if f.created_at else "",
+            })
+
+    avg_rating = round(total_score / total_reviews, 1) if total_reviews > 0 else 5.0
+    category_averages = {
+        cat: round(category_scores[cat] / category_counts[cat], 1)
+        for cat in category_scores
+    }
+
+    return {
+        "total_reviews": total_reviews,
+        "average_rating": avg_rating,
+        "rating_breakdown": breakdown,
+        "category_averages": category_averages,
+        "testimonials": testimonials[:20],
+        "user_already_reviewed": my_feedback is not None,
+        "my_feedback": my_feedback,
+    }
+
+
+def list_all_feedbacks(db: Session, skip: int = 0, limit: int = 100) -> list:
+    """Returns paginated feedback list for JAI's admin inspection."""
+    return db.query(Feedback).order_by(Feedback.created_at.desc()).offset(skip).limit(limit).all()
 
 

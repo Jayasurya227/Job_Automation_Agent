@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import { 
   Bot, 
   User, 
@@ -17,7 +18,8 @@ import {
   RefreshCw,
   Check,
   Globe,
-  Target
+  Target,
+  Clock
 } from 'lucide-react';
 import { api, setAuthToken } from '../api';
 
@@ -33,6 +35,14 @@ export default function AuthPage({ onLogin }) {
 
   const [error, setError] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  // Private Beta Welcome Pop-up State (JAI's Approval Gateway)
+  const [showBetaModal, setShowBetaModal] = useState(false);
+  const [betaWelcomeData, setBetaWelcomeData] = useState({
+    name: '',
+    email: '',
+    message: ''
+  });
 
   // Forgot Password Modal State (3-Step Enterprise Recovery Journey)
   const [showForgotModal, setShowForgotModal] = useState(false);
@@ -59,6 +69,18 @@ export default function AuthPage({ onLogin }) {
     }
     return () => clearInterval(timer);
   }, [resendCooldown]);
+
+  // Escape key handler for beta modal
+  useEffect(() => {
+    function handleKeyDown(e) {
+      if (e.key === 'Escape' && showBetaModal) {
+        setShowBetaModal(false);
+        setAuthMode('login');
+      }
+    }
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [showBetaModal]);
 
   const handleSubmit = async (e) => {
     if (e) e.preventDefault();
@@ -94,6 +116,18 @@ export default function AuthPage({ onLogin }) {
         res = await api.register(fullName.trim(), cleanEmail, cleanPassword);
       }
 
+      // 1. Intercept Private Beta Pending Approval on Registration
+      if (res && res.status === 'PENDING_APPROVAL') {
+        setBetaWelcomeData({
+          name: res.user?.full_name || fullName.trim(),
+          email: res.user?.email || cleanEmail,
+          message: res.message || ''
+        });
+        setShowBetaModal(true);
+        setPassword('');
+        return;
+      }
+
       // Handle remember email preference
       if (rememberMe) {
         localStorage.setItem('agent_remembered_email', cleanEmail);
@@ -108,6 +142,19 @@ export default function AuthPage({ onLogin }) {
 
       onLogin(res.user);
     } catch (err) {
+      // 2. Intercept Private Beta Pending Approval on Login (HTTP 403)
+      const detail = err.detail;
+      if (detail && (detail.status === 'PENDING_APPROVAL' || (typeof detail === 'object' && detail.status === 'PENDING_APPROVAL'))) {
+        setBetaWelcomeData({
+          name: detail.full_name || fullName.trim() || 'Candidate',
+          email: detail.email || cleanEmail,
+          message: detail.message || ''
+        });
+        setShowBetaModal(true);
+        setPassword('');
+        return;
+      }
+
       setError(err.message || 'Authentication failed. Please verify your credentials.');
     } finally {
       setIsSubmitting(false);
@@ -823,6 +870,294 @@ export default function AuthPage({ onLogin }) {
             )}
           </div>
         </div>
+      )}
+
+      {/* ------------------------------------------------------------- */}
+      {/* Private Beta Welcome Pop-up (JAI's Admin Approval Gateway)   */}
+      {/* ------------------------------------------------------------- */}
+      {showBetaModal && createPortal(
+        <div 
+          role="dialog"
+          aria-modal="true"
+          onClick={() => {
+            setShowBetaModal(false);
+            setAuthMode('login');
+          }}
+          style={{
+            position: 'fixed',
+            top: 0,
+            left: 0,
+            right: 0,
+            bottom: 0,
+            width: '100vw',
+            height: '100vh',
+            zIndex: 999999,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '16px',
+            boxSizing: 'border-box',
+            backgroundColor: 'rgba(15, 23, 42, 0.65)',
+            backdropFilter: 'blur(8px)',
+            WebkitBackdropFilter: 'blur(8px)',
+            overflowY: 'auto',
+            animation: 'fadeIn 0.18s ease-out',
+          }}
+        >
+          <div 
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              width: '100%',
+              maxWidth: '500px',
+              maxHeight: 'calc(100vh - 32px)',
+              background: '#ffffff',
+              border: '1px solid #e2e8f0',
+              borderRadius: '18px',
+              boxShadow: '0 25px 50px -12px rgba(15, 23, 42, 0.25), 0 0 0 1px rgba(0, 0, 0, 0.04)',
+              overflowY: 'auto',
+              display: 'flex',
+              flexDirection: 'column',
+              margin: 'auto',
+              boxSizing: 'border-box',
+            }}
+          >
+            {/* Header banner with light gradient & notification style */}
+            <div 
+              style={{
+                background: 'linear-gradient(135deg, #eef2ff 0%, #f0fdf4 100%)',
+                padding: '22px 20px 16px',
+                borderBottom: '1px solid #e2e8f0',
+                position: 'relative',
+                flexShrink: 0
+              }}
+            >
+              <button
+                type="button"
+                onClick={() => {
+                  setShowBetaModal(false);
+                  setAuthMode('login');
+                }}
+                style={{
+                  position: 'absolute',
+                  top: '14px',
+                  right: '14px',
+                  background: '#ffffff',
+                  border: '1px solid #cbd5e1',
+                  borderRadius: '8px',
+                  width: '30px',
+                  height: '30px',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  color: '#64748b',
+                  cursor: 'pointer',
+                  transition: 'all 0.15s ease',
+                  boxShadow: '0 1px 2px rgba(0, 0, 0, 0.05)'
+                }}
+                onMouseEnter={(e) => { e.currentTarget.style.backgroundColor = '#f1f5f9'; e.currentTarget.style.color = '#0f172a'; }}
+                onMouseLeave={(e) => { e.currentTarget.style.backgroundColor = '#ffffff'; e.currentTarget.style.color = '#64748b'; }}
+                title="Close"
+              >
+                <X size={15} />
+              </button>
+
+              <div style={{ display: 'flex', alignItems: 'center', gap: '12px', marginBottom: '12px' }}>
+                <div 
+                  style={{
+                    width: '40px',
+                    height: '40px',
+                    borderRadius: '12px',
+                    background: 'linear-gradient(135deg, #4f46e5 0%, #3b82f6 100%)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    boxShadow: '0 6px 14px rgba(79, 70, 229, 0.28)',
+                    flexShrink: 0
+                  }}
+                >
+                  <Sparkles size={20} color="#ffffff" />
+                </div>
+                <div style={{ display: 'flex', flexDirection: 'column' }}>
+                  <span 
+                    style={{
+                      fontSize: '11px',
+                      fontWeight: 700,
+                      letterSpacing: '0.06em',
+                      textTransform: 'uppercase',
+                      color: '#4338ca',
+                      background: '#e0e7ff',
+                      border: '1px solid #c7d2fe',
+                      padding: '2px 9px',
+                      borderRadius: '999px',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '4px',
+                      width: 'fit-content'
+                    }}
+                  >
+                    🔒 Private Beta Access
+                  </span>
+                  <span style={{ fontSize: '12px', color: '#64748b', marginTop: '3px', fontWeight: 500 }}>
+                    Autonomous Job Agent Platform
+                  </span>
+                </div>
+              </div>
+
+              {/* Personalized Greeting */}
+              <h3 
+                style={{
+                  fontSize: '19px',
+                  fontWeight: 800,
+                  color: '#0f172a',
+                  margin: 0,
+                  lineHeight: '1.3',
+                  letterSpacing: '-0.02em'
+                }}
+              >
+                Welcome, {betaWelcomeData.name || 'Candidate'}!
+              </h3>
+              <p 
+                style={{
+                  fontSize: '13px',
+                  color: '#475569',
+                  margin: '4px 0 0',
+                  fontWeight: 500
+                }}
+              >
+                Welcome to the Autonomous Job Agent!
+              </p>
+            </div>
+
+            {/* Modal Body */}
+            <div style={{ padding: '18px 20px', display: 'flex', flexDirection: 'column', gap: '14px' }}>
+              
+              {/* Notification Banner Style (Warm Amber) */}
+              <div 
+                style={{
+                  background: '#fffbeb',
+                  border: '1px solid #fef3c7',
+                  borderRadius: '12px',
+                  padding: '13px 15px',
+                  boxShadow: '0 1px 3px rgba(245, 158, 11, 0.05)'
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'flex-start', gap: '12px' }}>
+                  <Clock size={18} color="#d97706" style={{ flexShrink: 0, marginTop: '2px' }} />
+                  <div>
+                    <h4 style={{ margin: '0 0 4px', fontSize: '13.5px', fontWeight: 700, color: '#92400e' }}>
+                      Request Sent to Administrator
+                    </h4>
+                    <p style={{ margin: 0, fontSize: '12.5px', color: '#78350f', lineHeight: '1.55' }}>
+                      We are currently in private beta testing. Please wait, the admin will review your request. 
+                      To get your access approved, our team is verifying incoming beta accounts.
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              {/* Candidate Info Snapshot Card (Clean Light Slate) */}
+              <div 
+                style={{
+                  background: '#f8fafc',
+                  border: '1px solid #e2e8f0',
+                  borderRadius: '12px',
+                  padding: '12px 15px',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '8px'
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '12.5px', flexWrap: 'wrap', gap: '6px' }}>
+                  <span style={{ color: '#64748b', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                    <User size={13} /> Registered Name:
+                  </span>
+                  <span style={{ color: '#0f172a', fontWeight: 700 }}>
+                    {betaWelcomeData.name || 'Candidate'}
+                  </span>
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '12.5px', flexWrap: 'wrap', gap: '6px' }}>
+                  <span style={{ color: '#64748b', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                    <Mail size={13} /> Registered Email:
+                  </span>
+                  <span style={{ color: '#334155', fontWeight: 600 }}>
+                    {betaWelcomeData.email}
+                  </span>
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '12.5px', flexWrap: 'wrap', gap: '6px' }}>
+                  <span style={{ color: '#64748b', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                    <ShieldCheck size={13} /> Access Status:
+                  </span>
+                  <span 
+                    style={{
+                      color: '#b45309',
+                      background: '#fef3c7',
+                      border: '1px solid #fde68a',
+                      padding: '2px 8px',
+                      borderRadius: '6px',
+                      fontSize: '11.5px',
+                      fontWeight: 700
+                    }}
+                  >
+                    ⏳ Pending Review in Admin Portal
+                  </span>
+                </div>
+              </div>
+
+              {/* What happens next note */}
+              <div 
+                style={{
+                  fontSize: '12px',
+                  color: '#166534',
+                  lineHeight: '1.55',
+                  padding: '10px 12px',
+                  background: '#f0fdf4',
+                  border: '1px solid #bbf7d0',
+                  borderRadius: '10px',
+                  display: 'flex',
+                  alignItems: 'flex-start',
+                  gap: '8px'
+                }}
+              >
+                <span style={{ fontSize: '14px', flexShrink: 0 }}>📧</span>
+                <span>
+                  <strong>What happens next?</strong> Once the admin reviews and approves your account from the Admin Portal, you will receive an invitation email and full instant access to all autonomous job hunting features!
+                </span>
+              </div>
+
+              {/* CTA Action Button */}
+              <button
+                type="button"
+                onClick={() => {
+                  setShowBetaModal(false);
+                  setAuthMode('login');
+                }}
+                style={{
+                  width: '100%',
+                  padding: '12px 20px',
+                  borderRadius: '10px',
+                  background: 'linear-gradient(135deg, #4f46e5 0%, #3b82f6 100%)',
+                  border: 'none',
+                  color: '#ffffff',
+                  fontSize: '13.5px',
+                  fontWeight: 700,
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: '8px',
+                  cursor: 'pointer',
+                  boxShadow: '0 4px 14px rgba(79, 70, 229, 0.3)',
+                  transition: 'transform 0.15s ease, box-shadow 0.15s ease'
+                }}
+                onMouseEnter={(e) => { e.currentTarget.style.boxShadow = '0 6px 18px rgba(79, 70, 229, 0.45)'; }}
+                onMouseLeave={(e) => { e.currentTarget.style.boxShadow = '0 4px 14px rgba(79, 70, 229, 0.3)'; }}
+              >
+                <span>Got It, Back to Sign In</span>
+                <ArrowRight size={15} />
+              </button>
+            </div>
+          </div>
+        </div>,
+        document.body
       )}
     </div>
   );

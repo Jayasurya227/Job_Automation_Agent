@@ -16,23 +16,16 @@ from app.schemas.profile import CandidateProfile
 from app.schemas.match import JobMatchResult
 
 def load_profile(profile_path: str = "profile.json", user_id: Optional[int] = None) -> CandidateProfile:
-    """Dynamically loads and validates candidate profile from user's private vault or fallback path."""
+    """Dynamically loads and validates candidate profile strictly from user's private vault."""
     if user_id is not None:
-        try:
-            from app.core.user_storage import load_user_profile
-            return load_user_profile(user_id=user_id)
-        except Exception:
-            pass
+        from app.core.user_storage import load_user_profile
+        return load_user_profile(user_id=user_id)
 
     target = Path(profile_path)
     if not target.exists() and (BASE_DIR / profile_path).exists():
         target = BASE_DIR / profile_path
     if not target.exists():
-        try:
-            from app.core.user_storage import load_user_profile
-            return load_user_profile(user_id=1)
-        except Exception:
-            raise FileNotFoundError(f"Profile not found at: {profile_path}")
+        raise FileNotFoundError(f"Profile not found at: {profile_path}")
     with open(target, "r", encoding="utf-8") as f:
         data = json.load(f)
     return CandidateProfile(**data)

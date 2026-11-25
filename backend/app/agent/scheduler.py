@@ -169,6 +169,7 @@ class AutoPilotScheduler:
         self._task: Optional[asyncio.Task] = None
         self._wake_event: Optional[asyncio.Event] = None
         self._last_executed_slot_id: Optional[int] = None
+        self._night_standby_notified: bool = False
         self._user_states: Dict[int, Dict[str, Any]] = {}
         self._user_locks: Dict[int, asyncio.Lock] = {}
 
@@ -217,7 +218,7 @@ class AutoPilotScheduler:
         now = get_now_ist()
         enabled = getattr(prefs, 'autopilot_enabled', False) if prefs else False
         auto_score = getattr(prefs, 'autopilot_auto_apply_score', 70) if prefs else 70
-        max_apps = getattr(prefs, 'autopilot_max_daily_apps', 7) if prefs else 7
+        max_apps = min(50, max(1, getattr(prefs, 'autopilot_max_daily_apps', 7) or 7)) if prefs else 7
 
         is_office_hours = (OFFICE_START_HOUR <= now.hour < OFFICE_END_HOUR)
 
@@ -306,7 +307,7 @@ class AutoPilotScheduler:
                 locations = getattr(prefs, 'preferred_locations', []) or ["Hyderabad", "Bengaluru"]
                 freshness = getattr(prefs, 'freshness_days', 1)
                 auto_score = getattr(prefs, 'autopilot_auto_apply_score', 70)
-                max_daily = getattr(prefs, 'autopilot_max_daily_apps', 7) or 7
+                max_daily = min(50, max(1, getattr(prefs, 'autopilot_max_daily_apps', 7) or 7))
 
                 from app.agent.booster import boost_naukri_profile_live
                 from app.agent.ingestion import process_1click_applications, discover_and_ingest
@@ -322,10 +323,18 @@ class AutoPilotScheduler:
                     if state.get("last_boost_date") != today_str:
                         logger.info(f"🚀 [User {user_id}] Triggering daily Recruiter Profile Booster (Resdex Freshness)...")
                         try:
-                            await boost_naukri_profile_live(user_id=user_id)
+                            await boost_naukri_profile_live(user_id=user_id, trigger_source="auto")
                             state["last_boost_date"] = today_str
                         except Exception as boost_err:
                             logger.warning(f"Profile booster notice for User {user_id}: {boost_err}")
+
+                    # 2.5 Auto-Sync Naukri Recruiter Actions & Status (Feature 1 Closed-Loop)
+                    try:
+                        from app.agent.naukri_tracker import NaukriStatusTracker
+                        tracker = NaukriStatusTracker(user_id=user_id)
+                        await tracker.sync(db)
+                    except Exception as tracker_err:
+                        logger.warning(f"Auto-sync recruiter status notice for User {user_id}: {tracker_err}")
 
                     # 3. Step 1: Drain leftover unapplied jobs from Review ('Ready') up to daily limit
                     if AUTOPILOT_AUTO_SUBMIT and state["daily_applications_count"] < max_daily:
@@ -428,7 +437,7 @@ class AutoPilotScheduler:
         active_user_ids = []
         try:
             with SessionLocal() as db:
-                users = db.query(User).filter(User.is_active == True).all()
+                users = db.query(User).filter(User.is_active == True, User.is_approved == True).all()
                 active_user_ids = [u.id for u in users]
         except Exception as db_err:
             logger.warning(f"Failed to query active users for scheduler: {db_err}")
@@ -464,32 +473,37 @@ class AutoPilotScheduler:
                 if now.hour >= OFFICE_END_HOUR or now.hour < OFFICE_START_HOUR:
                     # Office hours are closed; reset executed slot tracking for morning
                     self._last_executed_slot_id = 0
-                    try:
-                        with SessionLocal() as db:
-                            users = db.query(User).filter(User.is_active == True).all()
-                            uids = [u.id for u in users]
-                    except Exception:
-                        uids = [1]
 
-                    for uid in uids:
+                    # Only broadcast night standby cutoff event ONCE when entering night hours
+                    if not self._night_standby_notified:
+                        self._night_standby_notified = True
                         try:
-                            prof = load_user_profile(uid)
-                            if getattr(prof.preferences, "autopilot_enabled", False):
-                                logger.info(f"🌙 [User {uid}] 9:00 PM reached. Office hours closed. Auto-Pilot entering night standby.")
-                                # Preserve user's master preference (autopilot_enabled remains True so it wakes up at 9:00 AM)
-                                cutoff_payload = {
-                                    "user_id": uid,
-                                    "state": "idle",
-                                    "enabled": True,
-                                    "phase": "closed",
-                                    "message": "🌙 9:00 PM reached. Office hours ended. Auto-Pilot in standby until 09:00 AM IST."
-                                }
-                                emit_event(f"autopilot:{uid}", "status", cutoff_payload)
+                            with SessionLocal() as db:
+                                users = db.query(User).filter(User.is_active == True, User.is_approved == True).all()
+                                uids = [u.id for u in users]
                         except Exception:
-                            pass
+                            uids = [1]
+
+                        for uid in uids:
+                            try:
+                                prof = load_user_profile(uid)
+                                if getattr(prof.preferences, "autopilot_enabled", False):
+                                    logger.info(f"🌙 [User {uid}] 9:00 PM reached. Office hours closed. Auto-Pilot entering night standby.")
+                                    # Preserve user's master preference (autopilot_enabled remains True so it wakes up at 9:00 AM)
+                                    cutoff_payload = {
+                                        "user_id": uid,
+                                        "state": "idle",
+                                        "enabled": True,
+                                        "phase": "closed",
+                                        "message": "🌙 9:00 PM reached. Office hours ended. Auto-Pilot in standby until 09:00 AM IST."
+                                    }
+                                    emit_event(f"autopilot:{uid}", "status", cutoff_payload)
+                            except Exception:
+                                pass
 
                 # 2. Inside Office Hours (9:00 AM – 9:00 PM): 1-Hour Work + 30-Min Rest Cadence
                 elif is_office_hours:
+                    self._night_standby_notified = False  # Reset for next evening
                     if phase == "work" and self._last_executed_slot_id != slot_id:
                         self._last_executed_slot_id = slot_id
                         logger.info(f"⏰ Work Slot {slot_id} reached ({timeline_info['slot_label']}). Triggering Auto-Pilot for all enabled users...")
@@ -498,14 +512,15 @@ class AutoPilotScheduler:
             except Exception as loop_err:
                 logger.warning(f"Auto-Pilot ticker notice: {loop_err}")
 
+            sleep_timeout = 60.0 if (now.hour >= OFFICE_END_HOUR or now.hour < OFFICE_START_HOUR) else 15.0
             if self._wake_event is not None:
                 try:
-                    await asyncio.wait_for(self._wake_event.wait(), timeout=15.0)
+                    await asyncio.wait_for(self._wake_event.wait(), timeout=sleep_timeout)
                     self._wake_event.clear()
                 except asyncio.TimeoutError:
                     pass
             else:
-                await asyncio.sleep(15)
+                await asyncio.sleep(sleep_timeout)
 
     def start(self):
         """Starts the scheduler loop and initializes the task queue."""

@@ -51,7 +51,7 @@ class PendingAuthSession:
     context: BrowserContext
     page: Page
     created_at: float
-    timeout_sec: float = 300.0  # 5 minutes keep-alive for user to enter SMS/email OTP
+    timeout_sec: float = 120.0  # 2 minutes keep-alive for user to enter SMS/email OTP
     user_id: int = 1
     session_dir: Optional[Path] = None
     lock_held: bool = False
@@ -75,54 +75,73 @@ class HeadlessAuthManager:
         """Closes and removes any abandoned login sessions older than timeout_sec."""
         now = time.time()
         expired_ids = [
-            sid for sid, s in self._active_sessions.items()
+            sid for sid, s in list(self._active_sessions.items())
             if now - s.created_at > s.timeout_sec
         ]
         for sid in expired_ids:
             logger.info(f"Closing expired headless auth session {sid}")
             await self.close_session(sid)
 
+    async def close_user_sessions(self, user_id: int) -> None:
+        """Closes all active/pending auth sessions for a specific user and immediately releases browser locks."""
+        stale_sids = [
+            sid for sid, s in list(self._active_sessions.items())
+            if s.user_id == user_id
+        ]
+        for sid in stale_sids:
+            logger.info(f"Proactively terminating pending auth session {sid} for User {user_id}")
+            await self.close_session(sid)
+
     async def close_session(self, session_id: str) -> None:
-        """Safely closes Playwright context and frees resources asynchronously."""
+        """Safely closes Playwright context and frees resources asynchronously, guaranteed to release lock."""
         session = self._active_sessions.pop(session_id, None)
         if session:
             try:
-                await session.context.close()
-            except Exception as e:
-                logger.debug(f"Notice closing context: {e}")
-            try:
-                await session.playwright.stop()
-            except Exception as e:
-                logger.debug(f"Notice stopping playwright: {e}")
-            if getattr(session, "lock_held", False):
-                from app.core.user_storage import get_user_browser_lock
-                try:
-                    get_user_browser_lock(session.user_id).release()
-                except Exception:
-                    pass
-                session.lock_held = False
+                if session.context:
+                    try:
+                        await session.context.close()
+                    except Exception as e:
+                        logger.debug(f"Notice closing context: {e}")
+                if session.playwright:
+                    try:
+                        await session.playwright.stop()
+                    except Exception as e:
+                        logger.debug(f"Notice stopping playwright: {e}")
+            finally:
+                if getattr(session, "lock_held", False):
+                    from app.core.user_storage import get_user_browser_lock
+                    try:
+                        get_user_browser_lock(session.user_id).release()
+                    except Exception:
+                        pass
+                    session.lock_held = False
 
     def _close_session(self, session_id: str) -> None:
-        """Sync fallback helper for task/signal handlers."""
+        """Sync fallback helper for task/signal handlers with guaranteed lock release."""
         session = self._active_sessions.pop(session_id, None)
         if session:
             try:
                 loop = asyncio.get_event_loop()
                 if loop.is_running():
-                    loop.create_task(session.context.close())
-                    loop.create_task(session.playwright.stop())
+                    if session.context:
+                        loop.create_task(session.context.close())
+                    if session.playwright:
+                        loop.create_task(session.playwright.stop())
                 else:
-                    loop.run_until_complete(session.context.close())
-                    loop.run_until_complete(session.playwright.stop())
+                    if session.context:
+                        loop.run_until_complete(session.context.close())
+                    if session.playwright:
+                        loop.run_until_complete(session.playwright.stop())
             except Exception:
                 pass
-            if getattr(session, "lock_held", False):
-                from app.core.user_storage import get_user_browser_lock
-                try:
-                    get_user_browser_lock(session.user_id).release()
-                except Exception:
-                    pass
-                session.lock_held = False
+            finally:
+                if getattr(session, "lock_held", False):
+                    from app.core.user_storage import get_user_browser_lock
+                    try:
+                        get_user_browser_lock(session.user_id).release()
+                    except Exception:
+                        pass
+                    session.lock_held = False
 
     async def start_naukri_login(
         self,
@@ -136,6 +155,8 @@ class HeadlessAuthManager:
         Initiates headless Naukri login using Playwright async stealth scoped strictly to user_id.
         """
         await self.cleanup_expired_sessions()
+        # Proactively terminate any prior pending/stale auth sessions for this user so locks are immediately released
+        await self.close_user_sessions(user_id)
         session_id = custom_session_id or str(uuid.uuid4())
         target_session_dir = get_user_browser_session_dir(user_id)
         sanitize_session_preferences(target_session_dir)
@@ -487,6 +508,8 @@ class HeadlessAuthManager:
 
         except Exception as e:
             logger.error(f"Error during OTP verification: {e}")
+            if any(term in str(e).lower() for term in ["closed", "connection", "disconnected"]):
+                await self.close_session(session_id)
             return {"status": "ERROR", "message": f"Verification error: {str(e)}"}
 
     async def start_indeed_login(
@@ -502,6 +525,8 @@ class HeadlessAuthManager:
         Supports both email/password (with potential 2FA code) and direct email/SMS login code.
         """
         await self.cleanup_expired_sessions()
+        # Proactively terminate any prior pending/stale auth sessions for this user so locks are immediately released
+        await self.close_user_sessions(user_id)
         session_id = custom_session_id or str(uuid.uuid4())
         target_session_dir = get_user_indeed_session_dir(user_id)
         sanitize_session_preferences(target_session_dir)
@@ -840,6 +865,8 @@ class HeadlessAuthManager:
 
         except Exception as e:
             logger.error(f"Error during Indeed code verification: {e}")
+            if any(term in str(e).lower() for term in ["closed", "connection", "disconnected"]):
+                await self.close_session(session_id)
             return {"status": "ERROR", "message": f"Verification error: {str(e)}"}
 
     def _save_session_marker(

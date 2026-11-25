@@ -57,5 +57,50 @@ def get_db() -> Generator[Session, None, None]:
         db.close()
 
 def init_db() -> None:
-    """Creates all database tables defined in models if they do not exist."""
+    """Creates all database tables defined in models if they do not exist, and runs safe column migrations."""
+    from sqlalchemy import inspect, text
+    import logging
+
+    # 1. Create tables if they do not exist (Universal across SQLite, PostgreSQL, MySQL)
     Base.metadata.create_all(bind=engine)
+
+    # 2. Universal Schema Inspector & Column Migrations
+    with engine.connect() as conn:
+        try:
+            inspector = inspect(conn)
+            table_names = inspector.get_table_names()
+            is_sqlite = engine.url.drivername.startswith("sqlite")
+
+            # Check and migrate 'applications' table
+            if "applications" in table_names:
+                existing_cols = {col["name"] for col in inspector.get_columns("applications")}
+                if "portal_status" not in existing_cols:
+                    conn.execute(text("ALTER TABLE applications ADD COLUMN portal_status VARCHAR(100) DEFAULT ''"))
+                if "portal_updated_at" not in existing_cols:
+                    col_type = "DATETIME" if is_sqlite else "TIMESTAMP"
+                    conn.execute(text(f"ALTER TABLE applications ADD COLUMN portal_updated_at {col_type}"))
+                conn.commit()
+
+            # Check and migrate 'users' table
+            if "users" in table_names:
+                user_cols = {col["name"] for col in inspector.get_columns("users")}
+                bool_default = "0" if is_sqlite else "FALSE"
+                dt_type = "DATETIME" if is_sqlite else "TIMESTAMP"
+
+                if "is_approved" not in user_cols:
+                    conn.execute(text(f"ALTER TABLE users ADD COLUMN is_approved BOOLEAN DEFAULT {bool_default}"))
+                if "role" not in user_cols:
+                    conn.execute(text("ALTER TABLE users ADD COLUMN role VARCHAR(50) DEFAULT 'candidate'"))
+                if "approval_requested_at" not in user_cols:
+                    conn.execute(text(f"ALTER TABLE users ADD COLUMN approval_requested_at {dt_type}"))
+                if "approved_at" not in user_cols:
+                    conn.execute(text(f"ALTER TABLE users ADD COLUMN approved_at {dt_type}"))
+                if "approved_by" not in user_cols:
+                    conn.execute(text("ALTER TABLE users ADD COLUMN approved_by VARCHAR(100)"))
+
+                # Guarantee User #1 (JAI) is permanently approved as Super Admin
+                bool_val = "1" if is_sqlite else "TRUE"
+                conn.execute(text(f"UPDATE users SET is_approved = {bool_val}, role = 'admin', approved_by = 'System' WHERE id = 1"))
+                conn.commit()
+        except Exception as e:
+            logging.getLogger("db.session").warning(f"Database initialization note: {e}")

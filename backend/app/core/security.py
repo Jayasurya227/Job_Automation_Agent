@@ -145,6 +145,13 @@ def get_current_user(
             headers={"WWW-Authenticate": "Bearer"},
         )
 
+    # Private Beta Gate: ensure user is approved (User ID 1 or role 'admin' is always approved)
+    if not user.is_approved and user.id != 1 and getattr(user, "role", "candidate") != "admin":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Your account is pending administrator approval for Private Beta access.",
+        )
+
     return user
 
 
@@ -235,6 +242,13 @@ def get_current_user_from_token_or_header(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="User account not found or has been deactivated.",
             headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    # Private Beta Gate: ensure user is approved (User ID 1 or role 'admin' is always approved)
+    if not user.is_approved and user.id != 1 and getattr(user, "role", "candidate") != "admin":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Your account is pending administrator approval for Private Beta access.",
         )
 
     return user

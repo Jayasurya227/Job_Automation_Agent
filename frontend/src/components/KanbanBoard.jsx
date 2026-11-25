@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import { getJobApplyClassification, openExternalJobLink } from '../utils/jobClassification';
 import {
   Building2,
@@ -16,7 +17,12 @@ import {
   Briefcase,
   Loader2,
   Clock,
-  Archive
+  Archive,
+  Eye,
+  Star,
+  Mail,
+  Send,
+  XCircle
 } from 'lucide-react';
 
 const COLUMNS = [
@@ -72,6 +78,17 @@ export default function KanbanBoard({
   maxDaily = 7
 }) {
   const [confirmApplyJob, setConfirmApplyJob] = useState(null);
+
+  // Close "Did you apply?" confirmation modal on Escape key press
+  useEffect(() => {
+    function handleKeyDown(e) {
+      if (e.key === 'Escape' && confirmApplyJob) {
+        setConfirmApplyJob(null);
+      }
+    }
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [confirmApplyJob]);
 
   // Calculate high-match jobs waiting in reserve in Archived pool
   const reserveJobs = jobs.filter(
@@ -299,8 +316,8 @@ export default function KanbanBoard({
         );
       })}
 
-      {/* Option 2: "Did you apply?" Confirmation Modal */}
-      {confirmApplyJob && (
+      {/* Option 2: "Did you apply?" Confirmation Modal (Portaled to document.body to avoid stacking context trapping) */}
+      {confirmApplyJob && typeof document !== 'undefined' && createPortal(
         <div
           style={{
             position: 'fixed',
@@ -423,10 +440,151 @@ export default function KanbanBoard({
               </button>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
     </div>
   );
+}
+
+// Helper to render live recruiter portal status badges
+function renderPortalStatusBadge(portalStatus) {
+  if (!portalStatus) return null;
+  const raw = String(portalStatus).trim();
+  const normalized = raw.toUpperCase().replace(/\s+/g, '_');
+
+  const isShortlisted = normalized === 'SHORTLISTED' || (normalized.includes('SHORTLISTED') && !normalized.includes('NOT_SHORTLISTED'));
+  const isViewed = normalized === 'RESUME_VIEWED' || normalized.includes('VIEWED');
+  const isInvite = normalized === 'JOB_INVITE' || normalized.includes('INVITE');
+  const isContacted = normalized === 'RECRUITER_EMAILED' || normalized.includes('EMAILED') || normalized.includes('CONTACTED');
+  const isNotShortlisted = normalized === 'NOT_SHORTLISTED' || normalized.includes('NOT_SHORTLISTED');
+
+  if (isShortlisted) {
+    return (
+      <div
+        style={{
+          display: 'inline-flex',
+          alignItems: 'center',
+          gap: '4px',
+          padding: '4px 8px',
+          borderRadius: '8px',
+          fontSize: '0.72rem',
+          fontWeight: 700,
+          background: '#fffbeb',
+          color: '#b45309',
+          border: '1px solid #fde68a',
+          whiteSpace: 'nowrap',
+          flexShrink: 0,
+        }}
+        title="Recruiter marked shortlisted in Naukri"
+      >
+        <Star size={11} fill="#f59e0b" color="#f59e0b" />
+        <span>Shortlisted</span>
+      </div>
+    );
+  }
+
+  if (isViewed) {
+    return (
+      <div
+        style={{
+          display: 'inline-flex',
+          alignItems: 'center',
+          gap: '4px',
+          padding: '4px 8px',
+          borderRadius: '8px',
+          fontSize: '0.72rem',
+          fontWeight: 600,
+          background: '#ecfdf5',
+          color: '#047857',
+          border: '1px solid #a7f3d0',
+          whiteSpace: 'nowrap',
+          flexShrink: 0,
+        }}
+        title="Resume was viewed by recruiter"
+      >
+        <Eye size={11} color="#10b981" />
+        <span>Viewed</span>
+      </div>
+    );
+  }
+
+  if (isInvite) {
+    return (
+      <div
+        style={{
+          display: 'inline-flex',
+          alignItems: 'center',
+          gap: '4px',
+          padding: '4px 8px',
+          borderRadius: '8px',
+          fontSize: '0.72rem',
+          fontWeight: 600,
+          background: '#f5f3ff',
+          color: '#6d28d9',
+          border: '1px solid #ddd6fe',
+          whiteSpace: 'nowrap',
+          flexShrink: 0,
+        }}
+        title="Job invitation received"
+      >
+        <Mail size={11} color="#8b5cf6" />
+        <span>Invited</span>
+      </div>
+    );
+  }
+
+  if (isContacted) {
+    return (
+      <div
+        style={{
+          display: 'inline-flex',
+          alignItems: 'center',
+          gap: '4px',
+          padding: '4px 8px',
+          borderRadius: '8px',
+          fontSize: '0.72rem',
+          fontWeight: 600,
+          background: '#eff6ff',
+          color: '#1d4ed8',
+          border: '1px solid #bfdbfe',
+          whiteSpace: 'nowrap',
+          flexShrink: 0,
+        }}
+        title="Recruiter contacted via email"
+      >
+        <Send size={11} color="#3b82f6" />
+        <span>Contacted</span>
+      </div>
+    );
+  }
+
+  if (isNotShortlisted) {
+    return (
+      <div
+        style={{
+          display: 'inline-flex',
+          alignItems: 'center',
+          gap: '4px',
+          padding: '4px 8px',
+          borderRadius: '8px',
+          fontSize: '0.72rem',
+          fontWeight: 600,
+          background: '#f3f4f6',
+          color: '#4b5563',
+          border: '1px solid #e5e7eb',
+          whiteSpace: 'nowrap',
+          flexShrink: 0,
+        }}
+        title="Not shortlisted by employer"
+      >
+        <XCircle size={11} color="#9ca3af" />
+        <span>Not Shortlisted</span>
+      </div>
+    );
+  }
+
+  return null;
 }
 
 function JobCard({ job, ranking, onSelect, onStatusChange, onDelete, onApply, onMarkApplied, isApplying = false }) {
@@ -598,7 +756,7 @@ function JobCard({ job, ranking, onSelect, onStatusChange, onDelete, onApply, on
         onClick={(e) => e.stopPropagation()}
       >
         {/* Status Badge / Pill styled uniformly like Action Buttons */}
-        <div style={{ display: 'flex', alignItems: 'center', minWidth: 0, flexShrink: 0 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', minWidth: 0, flexShrink: 0 }}>
           {job.status === 'Applied' ? (
             <div
               style={{
@@ -663,6 +821,9 @@ function JobCard({ job, ranking, onSelect, onStatusChange, onDelete, onApply, on
               <span>1-Click</span>
             </div>
           )}
+
+          {/* Recruiter Live Status Badge (Shortlisted / Viewed / Invite / Contacted) */}
+          {renderPortalStatusBadge(job.portal_status)}
         </div>
 
         {/* Action Buttons Row */}
@@ -742,7 +903,7 @@ function JobCard({ job, ranking, onSelect, onStatusChange, onDelete, onApply, on
                 borderRadius: '8px',
                 background: 'rgba(16, 185, 129, 0.12)',
                 border: '1px solid rgba(16, 185, 129, 0.35)',
-                color: '#047857',
+                color: '#000000',
                 cursor: 'pointer',
                 display: 'inline-flex',
                 alignItems: 'center',
@@ -751,16 +912,14 @@ function JobCard({ job, ranking, onSelect, onStatusChange, onDelete, onApply, on
                 transition: 'all 0.15s ease',
               }}
               onMouseEnter={(e) => {
-                e.currentTarget.style.background = '#10b981';
-                e.currentTarget.style.color = '#ffffff';
+                e.currentTarget.style.background = 'rgba(16, 185, 129, 0.25)';
               }}
               onMouseLeave={(e) => {
                 e.currentTarget.style.background = 'rgba(16, 185, 129, 0.12)';
-                e.currentTarget.style.color = '#047857';
               }}
               title="Did you apply? Click to mark as applied"
             >
-              <Check size={14} strokeWidth={2.5} />
+              <Check size={18} strokeWidth={2.8} color="#000000" />
             </button>
           )}
 

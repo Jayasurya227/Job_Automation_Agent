@@ -170,6 +170,226 @@ body {
   gap: 10px;
 }
 
+/* Bell Notification Icon & Badges */
+.navbar-bell-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(255, 255, 255, 0.70);
+  padding: 7px 11px;
+  border-radius: 10px;
+  border: 1.5px solid rgba(255, 255, 255, 0.95);
+  box-shadow: 0 2px 6px rgba(15, 40, 20, 0.04);
+  cursor: pointer;
+  color: #475569;
+  transition: all 0.2s ease;
+  flex-shrink: 0;
+}
+
+.navbar-bell-btn:hover {
+  background: #ffffff;
+  color: #0f172a;
+  transform: translateY(-1px);
+  box-shadow: 0 4px 10px rgba(0, 0, 0, 0.08);
+}
+
+.navbar-bell-btn-desktop {
+  display: inline-flex;
+  background: rgba(255, 255, 255, 0.72); /* Soft frosted milky white background */
+  border: 1.5px solid #ffffff; /* Crisp gleaming pure white border */
+  color: #000000;
+  box-shadow: 0 2px 8px rgba(15, 35, 20, 0.08), inset 0 0 0 1px rgba(0, 0, 0, 0.04);
+}
+
+.navbar-bell-btn-desktop:hover {
+  background: rgba(255, 255, 255, 0.95);
+  border-color: #ffffff;
+  color: #000000;
+  transform: translateY(-1px);
+  box-shadow: 0 4px 14px rgba(15, 35, 20, 0.12), inset 0 0 0 1px rgba(0, 0, 0, 0.04);
+}
+
+.navbar-bell-btn-desktop svg {
+  color: #000000 !important;
+  stroke: #000000 !important;
+  transition: all 0.2s ease;
+}
+
+.navbar-bell-btn-desktop:hover svg {
+  color: #000000 !important;
+  stroke: #000000 !important;
+}
+
+.navbar-bell-btn-mobile {
+  display: none;
+}
+
+.navbar-hamburger-btn {
+  display: none;
+}
+
+@keyframes slideInLeft {
+  from {
+    transform: translateX(-100%);
+    opacity: 0.9;
+  }
+  to {
+    transform: translateX(0);
+    opacity: 1;
+  }
+}
+
+@keyframes slideOutLeft {
+  from {
+    transform: translateX(0);
+    opacity: 1;
+  }
+  to {
+    transform: translateX(-100%);
+    opacity: 0.9;
+  }
+}
+
+@keyframes fadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes fadeOut {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+
+.mobile-drawer-panel {
+  animation: slideInLeft 0.22s cubic-bezier(0.16, 1, 0.3, 1) forwards !important;
+  position: fixed !important;
+  top: 0 !important;
+  left: 0 !important;
+  bottom: 0 !important;
+  height: 100vh !important;
+  height: 100dvh !important;
+  max-height: 100vh !important;
+  max-height: 100dvh !important;
+  z-index: 99999 !important;
+  will-change: transform, opacity;
+}
+
+.mobile-drawer-panel.is-closing {
+  animation: slideOutLeft 0.2s cubic-bezier(0.4, 0, 0.2, 1) forwards !important;
+}
+
+.mobile-drawer-overlay {
+  animation: fadeIn 0.2s ease-out forwards !important;
+  position: fixed !important;
+  top: 0 !important;
+  left: 0 !important;
+  right: 0 !important;
+  bottom: 0 !important;
+  width: 100vw !important;
+  height: 100vh !important;
+  height: 100dvh !important;
+  z-index: 99998 !important;
+  will-change: opacity;
+}
+
+.mobile-drawer-overlay.is-closing {
+  animation: fadeOut 0.2s ease-in forwards !important;
+}
+
+/* Tactile Tap & Smooth Click Response for Mobile Drawer Navigation */
+.drawer-nav-btn {
+  transition: all 0.15s cubic-bezier(0.16, 1, 0.3, 1) !important;
+  -webkit-tap-highlight-color: transparent !important;
+  cursor: pointer;
+}
+
+.drawer-nav-btn:active {
+  transform: scale(0.96) !important;
+  filter: brightness(0.94) !important;
+}
+
+/* Silky smooth tab switch transition */
+.tab-pane-container {
+  animation: tabFadeIn 0.22s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes tabFadeIn {
+  from {
+    opacity: 0.88;
+    transform: translateY(3px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.navbar-radar-btn-mobile {
+  display: none;
+}
+
+.navbar-radar-btn-desktop {
+  display: none;
+}
+
+.navbar-desktop-action-btn {
+  display: inline-flex !important;
+}
+
+@media (max-width: 768px) {
+  .navbar-desktop-action-btn {
+    display: none !important;
+  }
+}
+
+.navbar-bell-badge {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  background-color: #ef4444;
+  color: #ffffff;
+  font-size: 0.65rem;
+  font-weight: 800;
+  border-radius: 9999px;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 4px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1.5px solid #ffffff;
+  box-shadow: 0 2px 4px rgba(239, 68, 68, 0.4);
+  animation: pulse-gentle 2s infinite ease-in-out;
+}
+
+@keyframes pulse-gentle {
+  0%, 100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.12);
+  }
+}
+
+@keyframes slideInRight {
+  from {
+    transform: translateX(100%);
+  }
+  to {
+    transform: translateX(0);
+  }
+}
+
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
 /* Badges & Pills */
 .badge {
   display: inline-flex;
@@ -485,35 +705,27 @@ body {
 
 /* Rich Job Card Enhancements - Liquid 3D Crystal */
 .job-card-interactive {
-  background: linear-gradient(135deg, rgba(255, 255, 255, 0.75) 0%, rgba(255, 255, 255, 0.42) 50%, rgba(225, 245, 230, 0.45) 100%);
+  background: linear-gradient(135deg, rgba(255, 255, 255, 0.82) 0%, rgba(255, 255, 255, 0.52) 50%, rgba(240, 250, 242, 0.55) 100%);
   backdrop-filter: blur(24px) saturate(160%);
   -webkit-backdrop-filter: blur(24px) saturate(160%);
-  border: 1.5px solid rgba(255, 255, 255, 0.90);
+  border: 1.5px solid rgba(35, 55, 35, 0.18);
   border-radius: 20px;
   padding: 16px;
   cursor: pointer;
   position: relative;
   overflow: hidden;
-  box-shadow: var(--shadow-md);
+  box-shadow: 0 4px 16px -2px rgba(25, 45, 25, 0.08), 0 2px 6px -1px rgba(25, 45, 25, 0.04);
   transition: transform 0.22s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.22s ease, box-shadow 0.22s ease;
 }
 
 .job-card-interactive:hover {
   transform: translateY(-3px);
-  border-color: #ffffff;
-  box-shadow: var(--shadow-lg), 0 0 16px rgba(91, 132, 51, 0.15);
+  border-color: rgba(35, 55, 35, 0.38);
+  box-shadow: 0 10px 24px -4px rgba(25, 45, 25, 0.14), 0 4px 10px -2px rgba(25, 45, 25, 0.08);
 }
 
 .job-card-interactive::after {
-  content: '';
-  position: absolute;
-  top: 0;
-  left: 0;
-  width: 4px;
-  height: 100%;
-  background: var(--card-edge-color, var(--primary));
-  opacity: 0.85;
-  border-radius: 4px 0 0 4px;
+  display: none !important;
 }
 
 /* Company Initials Avatar */
@@ -911,6 +1123,27 @@ body {
 .controls-discover-btn:hover {
   transform: translateY(-1px) !important;
   box-shadow: 0 6px 18px rgba(45, 75, 20, 0.35) !important;
+}
+
+/* Feature 2: Market Demand & Radar Quick Launch - Desktop */
+.controls-radar-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 14px;
+  border-radius: 9999px;
+  font-size: 0.82rem;
+  font-weight: 650;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+  box-sizing: border-box;
+}
+
+.controls-radar-btn:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 4px 12px rgba(5, 150, 105, 0.15);
 }
 
 /* Auto-Discovery Live Ticker Pill - Desktop Styling */
@@ -1632,7 +1865,25 @@ body {
   }
 
   .job-card-interactive {
-    padding: 12px 12px;
+    padding: 14px 14px !important;
+    background: linear-gradient(135deg, rgba(216, 236, 223, 0.94) 0%, rgba(198, 226, 208, 0.90) 100%) !important;
+    backdrop-filter: blur(24px) saturate(160%) !important;
+    -webkit-backdrop-filter: blur(24px) saturate(160%) !important;
+    border: 1.5px solid rgba(255, 255, 255, 0.90) !important;
+    box-shadow: 0 4px 16px -2px rgba(25, 50, 30, 0.10), 0 2px 6px -1px rgba(25, 50, 30, 0.05) !important;
+    border-radius: 18px !important;
+  }
+
+  .match-score-pill {
+    color: #0f172a !important;
+    border: 1px solid rgba(15, 23, 42, 0.32) !important;
+    background: rgba(255, 255, 255, 0.75) !important;
+    font-weight: 700 !important;
+  }
+
+  .match-score-pill svg {
+    color: #0f172a !important;
+    stroke: #0f172a !important;
   }
 
   .company-avatar {
@@ -1641,32 +1892,132 @@ body {
     font-size: 0.78rem;
   }
 
-  /* Navbar Responsive */
+  /* Navbar Responsive: Clean Single-Row Mobile Header (Step 1) */
   .navbar-container {
-    padding: 8px 10px !important;
-    gap: 8px !important;
+    padding: 8px 12px !important;
+    gap: 0 !important;
     box-sizing: border-box !important;
     width: 100% !important;
     max-width: 100% !important;
+    flex-wrap: nowrap !important;
+    justify-content: space-between !important;
   }
 
   .navbar-brand-subtitle {
     display: none !important;
   }
 
-  .navbar-brand-title {
-    font-size: 0.90rem !important;
-  }
-
-  .navbar-actions-row {
+  .navbar-brand-row {
     width: 100% !important;
     display: flex !important;
     align-items: center !important;
     justify-content: space-between !important;
-    gap: 5px !important;
+    gap: 8px !important;
+  }
+
+  /* Hamburger Menu Button on Mobile Left */
+  .navbar-hamburger-btn {
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    width: 38px !important;
+    height: 38px !important;
+    min-width: 38px !important;
+    min-height: 38px !important;
+    border-radius: 11px !important;
+    background: rgba(255, 255, 255, 0.85) !important;
+    border: 1.5px solid rgba(255, 255, 255, 0.95) !important;
+    box-shadow: 0 2px 6px rgba(15, 40, 20, 0.05) !important;
+    color: #1e293b !important;
+    cursor: pointer !important;
+    padding: 0 !important;
+    flex-shrink: 0 !important;
+  }
+
+  .navbar-hamburger-btn:hover {
+    background: #ffffff !important;
+    color: #0f172a !important;
+  }
+
+  .navbar-brand-center {
+    display: flex !important;
+    align-items: center !important;
+    gap: 8px !important;
     min-width: 0 !important;
-    box-sizing: border-box !important;
-    overflow: visible !important;
+    flex: 1 !important;
+    justify-content: flex-start !important;
+    margin-left: 4px !important;
+  }
+
+  .navbar-brand-center .navbar-brand-icon {
+    width: 32px !important;
+    height: 32px !important;
+    min-width: 32px !important;
+    border-radius: 9px !important;
+  }
+
+  .navbar-brand-center .navbar-brand-icon svg {
+    width: 18px !important;
+    height: 18px !important;
+  }
+
+  .navbar-brand-center .navbar-brand-title {
+    font-size: 0.88rem !important;
+    font-weight: 800 !important;
+    white-space: nowrap !important;
+    overflow: hidden !important;
+    text-overflow: ellipsis !important;
+    max-width: 160px !important;
+  }
+
+  .navbar-bell-btn-desktop {
+    display: none !important;
+  }
+
+  .navbar-bell-btn-mobile {
+    display: inline-flex !important;
+    margin-left: auto !important;
+    margin-right: 0 !important;
+    padding: 6px 10px !important;
+    min-height: 38px !important;
+    min-width: 38px !important;
+    color: #475569 !important;
+    background: rgba(255, 255, 255, 0.75) !important;
+    border: 1.5px solid rgba(255, 255, 255, 0.95) !important;
+    box-shadow: 0 2px 6px rgba(15, 40, 20, 0.05) !important;
+    border-radius: 11px !important;
+    transition: all 0.2s ease !important;
+    flex-shrink: 0 !important;
+  }
+
+  .navbar-bell-btn-mobile:hover {
+    background: #ffffff !important;
+    color: #0f172a !important;
+  }
+
+  .navbar-bell-btn-mobile svg {
+    width: 20px !important;
+    height: 20px !important;
+    color: #000000 !important;
+    stroke: #000000 !important;
+  }
+
+  /* Decrease size of Online / Offline badge for mobile view only */
+  .navbar-system-status-badge {
+    font-size: 0.58rem !important;
+    padding: 1px 6px !important;
+    height: 19px !important;
+    gap: 3px !important;
+  }
+
+  .navbar-system-status-badge .pulse-dot {
+    width: 4px !important;
+    height: 4px !important;
+  }
+
+  /* Hide row 2 actions on mobile - everything is accessed via ☰ hamburger menu! */
+  .navbar-actions-row {
+    display: none !important;
   }
 
   .navbar-tabs-group {
@@ -1761,6 +2112,16 @@ body {
     .navbar-container {
       padding: 6px 8px !important;
     }
+    .navbar-bell-btn-mobile {
+      padding: 5px 8px !important;
+      min-height: 36px !important;
+      min-width: 36px !important;
+      margin-right: 10px !important;
+    }
+    .navbar-bell-btn-mobile svg {
+      width: 20px !important;
+      height: 20px !important;
+    }
     .navbar-actions-row {
       gap: 3px !important;
     }
@@ -1826,35 +2187,49 @@ body {
   }
 
   .pipeline-controls-bar {
+    display: flex !important;
+    flex-direction: column !important;
     align-items: stretch !important;
-    gap: 8px !important;
+    gap: 10px !important;
     width: 100% !important;
   }
 
-  .controls-search-box {
-    display: none !important;
-  }
-
-  .search-input-styled {
-    height: 36px !important;
-    font-size: 0.80rem !important;
-    padding-left: 32px !important;
-    border-radius: 9999px !important;
-    box-sizing: border-box !important;
-  }
-
+  /* Step 3: Streamlined Mobile Home Controls - Row 1: Action Controls (All Discovered & Discover Jobs) */
   .controls-actions-group {
+    order: 1 !important;
     width: 100% !important;
     display: flex !important;
     flex-direction: row !important;
-    flex-wrap: wrap !important;
+    flex-wrap: nowrap !important;
     align-items: center !important;
     justify-content: space-between !important;
     gap: 8px !important;
     box-sizing: border-box !important;
   }
 
-  /* Row 1 Left: Custom Status Dropdown (50% Width) */
+  /* Row 2 on Mobile (Underneath): Full-Width Search Input */
+  .controls-search-box {
+    display: block !important;
+    order: 2 !important;
+    width: 100% !important;
+    min-width: 100% !important;
+    max-width: 100% !important;
+    box-sizing: border-box !important;
+  }
+
+  .search-input-styled {
+    width: 100% !important;
+    height: 38px !important;
+    font-size: 0.82rem !important;
+    padding-left: 34px !important;
+    border-radius: 9999px !important;
+    background: rgba(255, 255, 255, 0.90) !important;
+    border: 1px solid rgba(0, 0, 0, 0.08) !important;
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.04) !important;
+    box-sizing: border-box !important;
+  }
+
+  /* Single Row Left: Custom Status Dropdown (50% Width) */
   .custom-status-dropdown-wrapper {
     flex: 1 1 calc(50% - 4px) !important;
     max-width: calc(50% - 4px) !important;
@@ -1910,7 +2285,7 @@ body {
     padding: 1px 4px !important;
   }
 
-  /* Row 1 Right: Discover Jobs Button (50% Width) */
+  /* Single Row Right: Discover Jobs Button (50% Width) */
   .controls-discover-btn {
     flex: 1 1 calc(50% - 4px) !important;
     max-width: calc(50% - 4px) !important;
@@ -1930,44 +2305,13 @@ body {
     order: 2 !important;
   }
 
-  /* Row 2: Full Width Auto-Discovery Status & Timer Bar (100% Width) */
+  /* Market Radar and Auto-Discovery live in the ☰ drawer on mobile! */
+  .controls-radar-btn {
+    display: none !important;
+  }
+
   .auto-discover-status-pill {
-    flex: 1 1 100% !important;
-    width: 100% !important;
-    max-width: 100% !important;
-    height: 38px !important;
-    min-height: 38px !important;
-    max-height: 38px !important;
-    padding: 0 12px !important;
-    border-radius: 9999px !important;
-    display: flex !important;
-    align-items: center !important;
-    justify-content: space-between !important;
-    box-sizing: border-box !important;
-    order: 3 !important;
-  }
-
-  .auto-discover-status-pill .pill-content-left {
-    gap: 5px !important;
-    font-size: 0.74rem !important;
-  }
-
-  .auto-discover-status-pill .pill-title {
-    font-size: 0.74rem !important;
-  }
-
-  .auto-discover-status-pill .pill-content-right {
-    gap: 6px !important;
-  }
-
-  .auto-discover-status-pill .pill-timer-badge {
-    font-size: 0.72rem !important;
-    padding: 2px 7px !important;
-  }
-
-  .auto-discover-status-pill .pill-status-tag {
-    font-size: 0.62rem !important;
-    padding: 1px 5px !important;
+    display: none !important;
   }
 
   /* Settings Subtabs on Mobile */
@@ -1999,8 +2343,8 @@ body {
   }
 
   .settings-history-mobile-icon {
-    color: #ea580c !important;
-    stroke: #ea580c !important;
+    color: #000000 !important;
+    stroke: #000000 !important;
     width: 18px !important;
     height: 18px !important;
     min-width: 18px !important;
@@ -2659,13 +3003,27 @@ body {
 
 @media (max-width: 640px) {
   .auth-page-wrapper {
-    height: auto !important;
-    min-height: 100vh !important;
-    min-height: 100dvh !important;
-    overflow-y: auto !important;
-    padding: 24px 14px !important;
-    align-items: center;
-    justify-content: center;
+    position: fixed !important;
+    inset: 0 !important;
+    width: 100vw !important;
+    height: 100vh !important;
+    height: 100dvh !important;
+    overflow: hidden !important;
+    padding: 8px 14px 28px !important;
+    display: flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    box-sizing: border-box !important;
+    overscroll-behavior: none !important;
+  }
+
+  .auth-split-container {
+    width: 100% !important;
+    max-width: 400px !important;
+    display: flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    margin: auto !important;
   }
 
   /* Scale and frame the AI robots so they are prominently visible on phone screens */
@@ -2693,20 +3051,36 @@ body {
 
   .auth-card {
     height: auto !important;
-    max-height: none !important;
+    max-height: calc(100dvh - 24px) !important;
     max-width: 380px !important;
     width: 100% !important;
     margin: auto !important;
-    padding: 24px 20px 20px !important;
-    border-radius: 22px !important;
-    justify-content: flex-start !important;
-    gap: 10px !important;
-    background: rgba(255, 255, 255, 0.90) !important;
+    transform: translateY(-12px) !important;
+    animation: authCardMobileFadeIn 0.45s cubic-bezier(0.16, 1, 0.3, 1) forwards !important;
+    padding: 20px 18px 16px !important;
+    border-radius: 20px !important;
+    display: flex !important;
+    flex-direction: column !important;
+    justify-content: center !important;
+    gap: 8px !important;
+    background: rgba(255, 255, 255, 0.92) !important;
     backdrop-filter: blur(24px) !important;
     -webkit-backdrop-filter: blur(24px) !important;
     box-shadow: 
       0 18px 45px -8px rgba(15, 23, 42, 0.40),
       0 0 24px rgba(6, 182, 212, 0.18) !important;
+    overflow-y: auto !important;
+  }
+
+  @keyframes authCardMobileFadeIn {
+    from {
+      opacity: 0;
+      transform: translateY(6px) scale(0.98);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(-12px) scale(1);
+    }
   }
 
   .auth-card .auth-form {
@@ -2715,7 +3089,7 @@ body {
   }
 
   .auth-header {
-    margin-bottom: 14px;
+    margin-bottom: 10px !important;
   }
 
   .auth-logo-badge {
@@ -3275,8 +3649,29 @@ body {
   background: rgba(7, 10, 19, 0.05);
 }
 
+.job-modal-resume-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+  font-size: 0.82rem;
+  padding: 8px 16px;
+  border-radius: 8px;
+  background: #ffffff;
+  color: var(--text-main);
+  border: 1px solid var(--border-subtle);
+  transition: all 0.15s ease;
+  text-decoration: none;
+}
+
+.job-modal-resume-btn:hover {
+  background: var(--surface-secondary);
+  border-color: var(--primary);
+  color: var(--primary);
+}
+
 .job-modal-close-btn {
-  min-width: 110px;
+  min-width: 100px;
   padding: 8px 20px;
   font-weight: 600;
   border-radius: 8px;
@@ -3346,13 +3741,20 @@ body {
 
   .job-modal-footer {
     padding: 12px 16px !important;
-    justify-content: stretch !important;
+    display: flex !important;
+    flex-direction: row !important;
+    justify-content: flex-end !important;
+    align-items: center !important;
   }
 
   .job-modal-close-btn {
     width: 100% !important;
-    padding: 10px 0 !important;
-    font-size: 0.9rem !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    padding: 10px 12px !important;
+    font-size: 0.84rem !important;
+    text-align: center !important;
   }
 }
 
@@ -3418,6 +3820,24 @@ body {
       on top, full 4 action buttons across the bottom with comfortable spacing).
    ========================================================================== */
 @media (max-width: 899px) {
+  .job-card-interactive {
+    background: linear-gradient(135deg, rgba(216, 236, 223, 0.94) 0%, rgba(198, 226, 208, 0.90) 100%) !important;
+    backdrop-filter: blur(24px) saturate(160%) !important;
+    -webkit-backdrop-filter: blur(24px) saturate(160%) !important;
+    border: 1.5px solid rgba(255, 255, 255, 0.90) !important;
+    box-shadow: 0 4px 16px -2px rgba(25, 50, 30, 0.10), 0 2px 6px -1px rgba(25, 50, 30, 0.05) !important;
+    border-radius: 18px !important;
+  }
+  .match-score-pill {
+    color: #0f172a !important;
+    border: 1px solid rgba(15, 23, 42, 0.32) !important;
+    background: rgba(255, 255, 255, 0.75) !important;
+    font-weight: 700 !important;
+  }
+  .match-score-pill svg {
+    color: #0f172a !important;
+    stroke: #0f172a !important;
+  }
   .job-card-title {
     min-height: unset !important;
   }

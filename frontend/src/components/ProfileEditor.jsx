@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { 
   User, 
   Mail, 
@@ -22,7 +23,8 @@ import {
   Check,
   Download,
   ChevronDown,
-  ChevronUp
+  ChevronUp,
+  ShieldAlert
 } from 'lucide-react';
 import { api } from '../api';
 
@@ -35,6 +37,7 @@ export default function ProfileEditor({ isOpen, onClose, notify, onProfileUpdate
   const [downloadingPdf, setDownloadingPdf] = useState(false);
   const [dragActive, setDragActive] = useState(false);
   const [activeSubTab, setActiveSubTab] = useState('preferences'); // 'preferences' | 'skills' | 'portfolio'
+  const [securityModalData, setSecurityModalData] = useState(null);
 
   const fileInputRef = useRef(null);
 
@@ -70,14 +73,14 @@ export default function ProfileEditor({ isOpen, onClose, notify, onProfileUpdate
   const handleDownloadResume = async () => {
     setDownloadingPdf(true);
     try {
-      const url = api.downloadMasterResumePdfUrl();
+      const url = api.downloadUploadedResumeUrl();
       const a = document.createElement('a');
       a.href = url;
       a.download = `${(profile?.personal_info?.name || 'Candidate').replace(/\s+/g, '_')}_Resume.pdf`;
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
-      notify('Master resume compiled and downloaded successfully in ATS PDF format!', 'success');
+      notify('Uploaded resume downloaded successfully!', 'success');
     } catch (err) {
       notify('Failed to download resume PDF: ' + err.message, 'error');
     } finally {
@@ -146,6 +149,24 @@ export default function ProfileEditor({ isOpen, onClose, notify, onProfileUpdate
 
   const handleSave = async (e) => {
     if (e) e.preventDefault();
+
+    // Security & Account Safety Guardrail (Cap at 50 for Naukri safety)
+    const rawDailyCap = parseInt(profile?.preferences?.autopilot_max_daily_apps, 10);
+    const rawManualLimit = parseInt(profile?.preferences?.manual_discovery_limit, 10);
+    const isDailyCapExcess = !isNaN(rawDailyCap) && rawDailyCap > 50;
+    const isManualLimitExcess = !isNaN(rawManualLimit) && rawManualLimit > 50;
+
+    if (isDailyCapExcess || isManualLimitExcess) {
+      setSaving(false);
+      setSecurityModalData({
+        dailyCap: rawDailyCap,
+        manualLimit: rawManualLimit,
+        isDailyCapExcess,
+        isManualLimitExcess
+      });
+      return;
+    }
+
     setSaving(true);
     try {
       const cleanDailyCap = parseInt(profile?.preferences?.autopilot_max_daily_apps, 10);
@@ -155,15 +176,51 @@ export default function ProfileEditor({ isOpen, onClose, notify, onProfileUpdate
         ...profile,
         preferences: {
           ...profile?.preferences,
-          autopilot_max_daily_apps: (!isNaN(cleanDailyCap) && cleanDailyCap >= 1) ? cleanDailyCap : 7,
+          autopilot_max_daily_apps: (!isNaN(cleanDailyCap) && cleanDailyCap >= 1) ? Math.min(50, cleanDailyCap) : 7,
           notice_period_days: (!isNaN(cleanNotice) && cleanNotice >= 0) ? cleanNotice : 0,
-          manual_discovery_limit: (!isNaN(cleanManualLimit) && cleanManualLimit >= 5) ? Math.min(150, cleanManualLimit) : 20,
+          manual_discovery_limit: (!isNaN(cleanManualLimit) && cleanManualLimit >= 5) ? Math.min(50, cleanManualLimit) : 20,
         }
       };
       const updated = await api.updateProfile(safeProfile);
       setProfile(updated);
       if (onProfileUpdated) onProfileUpdated(updated);
       notify('Profile & career preferences saved successfully!', 'success');
+      if (typeof onClose === 'function') {
+        onClose();
+      }
+    } catch (err) {
+      notify('Failed to save profile: ' + err.message, 'error');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleAutoAdjustAndSave = async () => {
+    if (!profile) return;
+    const currentDaily = parseInt(profile?.preferences?.autopilot_max_daily_apps, 10);
+    const currentManual = parseInt(profile?.preferences?.manual_discovery_limit, 10);
+
+    const adjustedDaily = (!isNaN(currentDaily) && currentDaily > 50) ? 50 : ((!isNaN(currentDaily) && currentDaily >= 1) ? currentDaily : 30);
+    const adjustedManual = (!isNaN(currentManual) && currentManual > 50) ? 50 : ((!isNaN(currentManual) && currentManual >= 5) ? currentManual : 50);
+
+    const adjustedProfile = {
+      ...profile,
+      preferences: {
+        ...profile.preferences,
+        autopilot_max_daily_apps: adjustedDaily,
+        manual_discovery_limit: adjustedManual,
+      }
+    };
+
+    setProfile(adjustedProfile);
+    setSecurityModalData(null);
+
+    setSaving(true);
+    try {
+      const updated = await api.updateProfile(adjustedProfile);
+      setProfile(updated);
+      if (onProfileUpdated) onProfileUpdated(updated);
+      notify('Adjusted to safe limit (50) and saved successfully!', 'success');
       if (typeof onClose === 'function') {
         onClose();
       }
@@ -428,10 +485,10 @@ export default function ProfileEditor({ isOpen, onClose, notify, onProfileUpdate
                           handleDownloadResume();
                         }}
                         disabled={downloadingPdf}
-                        title="Download ATS PDF Resume"
+                        title="Download Uploaded Master Resume"
                       >
                         {downloadingPdf ? <Loader2 size={15} className="spin" /> : <Download size={15} />}
-                        <span>{downloadingPdf ? 'Compiling PDF...' : 'Download Resume (PDF)'}</span>
+                        <span>{downloadingPdf ? 'Downloading PDF...' : 'Download Resume (PDF)'}</span>
                       </button>
                     </div>
 
@@ -597,65 +654,6 @@ export default function ProfileEditor({ isOpen, onClose, notify, onProfileUpdate
 
                   {/* Career Preferences Grid */}
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '16px' }}>
-                    <div>
-                      <label style={{ display: 'block', fontSize: '0.78rem', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '5px' }}>
-                        Min Expected Salary / CTC
-                      </label>
-                      <input
-                        id="salary-preference-input"
-                        className="form-input"
-                        value={profile.preferences?.min_expected_salary || ''}
-                        onChange={(e) => setProfile({
-                          ...profile,
-                          preferences: { ...profile.preferences, min_expected_salary: e.target.value }
-                        })}
-                      />
-                    </div>
-
-                    <div>
-                      <label style={{ display: 'block', fontSize: '0.78rem', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '5px' }}>
-                        Notice Period (Days)
-                      </label>
-                      <input
-                        id="notice-period-input"
-                        type="number"
-                        inputMode="numeric"
-                        className="form-input"
-                        min={0}
-                        value={profile.preferences?.notice_period_days ?? ''}
-                        placeholder="0"
-                        onChange={(e) => {
-                          const val = e.target.value;
-                          if (val === '') {
-                            setProfile({
-                              ...profile,
-                              preferences: { ...profile.preferences, notice_period_days: '' }
-                            });
-                            return;
-                          }
-                          const num = parseInt(val, 10);
-                          setProfile({
-                            ...profile,
-                            preferences: {
-                              ...profile.preferences,
-                              notice_period_days: isNaN(num) ? '' : Math.max(0, num)
-                            }
-                          });
-                        }}
-                        onBlur={() => {
-                          const current = profile.preferences?.notice_period_days;
-                          let finalVal = 0;
-                          if (current !== '' && current !== null && current !== undefined && !isNaN(Number(current))) {
-                            finalVal = Math.max(0, Number(current));
-                          }
-                          setProfile({
-                            ...profile,
-                            preferences: { ...profile.preferences, notice_period_days: finalVal }
-                          });
-                        }}
-                      />
-                    </div>
-
                     {/* Compact Dropdown: Target Experience Level */}
                     <div ref={expLevelDropdownRef} style={{ position: 'relative' }}>
                       <label style={{ display: 'block', fontSize: '0.78rem', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '5px' }}>
@@ -1004,8 +1002,9 @@ export default function ProfileEditor({ isOpen, onClose, notify, onProfileUpdate
                           inputMode="numeric"
                           className="form-input"
                           min={1}
+                          max={50}
                           value={profile.preferences?.autopilot_max_daily_apps ?? ''}
-                          placeholder="7"
+                          placeholder="30"
                           onChange={(e) => {
                             const val = e.target.value;
                             if (val === '') {
@@ -1020,13 +1019,13 @@ export default function ProfileEditor({ isOpen, onClose, notify, onProfileUpdate
                               ...profile,
                               preferences: {
                                 ...profile.preferences,
-                                autopilot_max_daily_apps: isNaN(num) ? '' : Math.max(1, num)
+                                autopilot_max_daily_apps: isNaN(num) ? '' : num
                               }
                             });
                           }}
                           onBlur={() => {
                             const current = profile.preferences?.autopilot_max_daily_apps;
-                            let finalVal = 7;
+                            let finalVal = 30;
                             if (current !== '' && current !== null && current !== undefined && !isNaN(Number(current))) {
                               finalVal = Math.max(1, Number(current));
                             }
@@ -1037,6 +1036,9 @@ export default function ProfileEditor({ isOpen, onClose, notify, onProfileUpdate
                           }}
                           style={{ fontSize: '0.82rem', padding: '6px 10px' }}
                         />
+                        <div style={{ fontSize: '0.67rem', color: 'var(--text-muted)', marginTop: '4px' }}>
+                          Safe limit: 1 – 50 apps/day (Naukri safety)
+                        </div>
                       </div>
 
                       <div>
@@ -1049,9 +1051,9 @@ export default function ProfileEditor({ isOpen, onClose, notify, onProfileUpdate
                           inputMode="numeric"
                           className="form-input"
                           min={5}
-                          max={150}
+                          max={50}
                           value={profile.preferences?.manual_discovery_limit ?? ''}
-                          placeholder="20"
+                          placeholder="50"
                           onChange={(e) => {
                             const val = e.target.value;
                             if (val === '') {
@@ -1066,15 +1068,15 @@ export default function ProfileEditor({ isOpen, onClose, notify, onProfileUpdate
                               ...profile,
                               preferences: {
                                 ...profile.preferences,
-                                manual_discovery_limit: isNaN(num) ? '' : Math.max(5, Math.min(150, num))
+                                manual_discovery_limit: isNaN(num) ? '' : num
                               }
                             });
                           }}
                           onBlur={() => {
                             const current = profile.preferences?.manual_discovery_limit;
-                            let finalVal = 20;
+                            let finalVal = 50;
                             if (current !== '' && current !== null && current !== undefined && !isNaN(Number(current))) {
-                              finalVal = Math.max(5, Math.min(150, Number(current)));
+                              finalVal = Math.max(5, Number(current));
                             }
                             setProfile({
                               ...profile,
@@ -1083,6 +1085,9 @@ export default function ProfileEditor({ isOpen, onClose, notify, onProfileUpdate
                           }}
                           style={{ fontSize: '0.82rem', padding: '6px 10px' }}
                         />
+                        <div style={{ fontSize: '0.67rem', color: 'var(--text-muted)', marginTop: '4px' }}>
+                          Safe batch: 5 – 50 jobs per crawl
+                        </div>
                       </div>
                     </div>
                   </div>
@@ -1451,6 +1456,197 @@ export default function ProfileEditor({ isOpen, onClose, notify, onProfileUpdate
             <span>{saving ? 'Saving...' : 'Save Profile Changes'}</span>
           </button>
         </div>
+
+        {/* Security Warning Corner Toast Alert (Rendered directly into document.body - No Backdrop, No Blur, No Black) */}
+        {securityModalData && typeof document !== 'undefined' && createPortal(
+          <div
+            id="security-warning-modal-overlay"
+            style={{
+              position: 'fixed',
+              top: '24px',
+              right: '24px',
+              zIndex: 9999999,
+              maxWidth: '440px',
+              width: 'calc(100% - 48px)',
+              background: '#ffffff',
+              borderRadius: '16px',
+              border: '1px solid rgba(239, 68, 68, 0.35)',
+              boxShadow: '0 20px 45px -10px rgba(15, 23, 42, 0.25), 0 0 0 1px rgba(239, 68, 68, 0.1)',
+              overflow: 'hidden',
+              animation: 'slideInRight 0.24s cubic-bezier(0.16, 1, 0.3, 1)',
+              display: 'flex',
+              flexDirection: 'column'
+            }}
+          >
+            {/* Header */}
+            <div style={{
+              padding: '16px 18px 12px 18px',
+              display: 'flex',
+              alignItems: 'center',
+              gap: '12px',
+              borderBottom: '1px solid #f1f5f9'
+            }}>
+              <div style={{
+                width: '36px',
+                height: '36px',
+                borderRadius: '10px',
+                background: 'linear-gradient(135deg, #fef2f2 0%, #fee2e2 100%)',
+                border: '1px solid #fecaca',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                flexShrink: 0
+              }}>
+                <ShieldAlert size={20} color="#dc2626" />
+              </div>
+              <div style={{ flex: 1 }}>
+                <h4 style={{
+                  fontSize: '0.94rem',
+                  fontWeight: 700,
+                  color: '#0f172a',
+                  margin: 0
+                }}>
+                  Account Safety Limit Exceeded
+                </h4>
+                <p style={{
+                  fontSize: '0.74rem',
+                  color: '#64748b',
+                  margin: 0
+                }}>
+                  Naukri anti-bot compliance notice
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSecurityModalData(null)}
+                style={{
+                  background: 'none',
+                  border: 'none',
+                  color: '#94a3b8',
+                  cursor: 'pointer',
+                  padding: '4px',
+                  display: 'flex',
+                  borderRadius: '6px'
+                }}
+                title="Dismiss"
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            {/* Body */}
+            <div style={{ padding: '14px 18px' }}>
+              <div style={{
+                padding: '10px 12px',
+                background: '#fffbeb',
+                border: '1px solid #fde68a',
+                borderRadius: '10px',
+                marginBottom: '10px'
+              }}>
+                <p style={{
+                  margin: 0,
+                  fontSize: '0.82rem',
+                  fontWeight: 600,
+                  color: '#b45309',
+                  lineHeight: 1.4
+                }}>
+                  ⚠️ Select any number below 50 only due to security and account safety purpose only.
+                </p>
+              </div>
+
+              {/* Breakdown */}
+              <div style={{
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '6px',
+                marginBottom: '12px'
+              }}>
+                {securityModalData.isDailyCapExcess && (
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.8rem' }}>
+                    <span style={{ color: '#475569' }}>Daily Application Cap:</span>
+                    <span style={{
+                      background: '#fef2f2',
+                      color: '#dc2626',
+                      border: '1px solid #fecaca',
+                      padding: '2px 8px',
+                      borderRadius: '6px',
+                      fontWeight: 700,
+                      fontSize: '0.78rem'
+                    }}>
+                      {securityModalData.dailyCap} (Max Safe: 50)
+                    </span>
+                  </div>
+                )}
+                {securityModalData.isManualLimitExcess && (
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.8rem' }}>
+                    <span style={{ color: '#475569' }}>Manual Discover Limit:</span>
+                    <span style={{
+                      background: '#fef2f2',
+                      color: '#dc2626',
+                      border: '1px solid #fecaca',
+                      padding: '2px 8px',
+                      borderRadius: '6px',
+                      fontWeight: 700,
+                      fontSize: '0.78rem'
+                    }}>
+                      {securityModalData.manualLimit} (Max Safe: 50)
+                    </span>
+                  </div>
+                )}
+              </div>
+
+              {/* Actions */}
+              <div style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'flex-end',
+                gap: '8px'
+              }}>
+                <button
+                  type="button"
+                  id="security-modal-edit-manually-btn"
+                  onClick={() => setSecurityModalData(null)}
+                  style={{
+                    padding: '7px 14px',
+                    fontSize: '0.78rem',
+                    fontWeight: 600,
+                    borderRadius: '8px',
+                    border: '1px solid #cbd5e1',
+                    background: '#ffffff',
+                    color: '#334155',
+                    cursor: 'pointer'
+                  }}
+                >
+                  Edit Manually
+                </button>
+
+                <button
+                  type="button"
+                  id="security-modal-auto-adjust-btn"
+                  onClick={handleAutoAdjustAndSave}
+                  style={{
+                    padding: '7px 16px',
+                    fontSize: '0.78rem',
+                    fontWeight: 600,
+                    borderRadius: '8px',
+                    border: 'none',
+                    background: 'linear-gradient(135deg, #059669 0%, #047857 100%)',
+                    color: '#ffffff',
+                    cursor: 'pointer',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '6px',
+                    boxShadow: '0 2px 8px rgba(5, 150, 105, 0.3)'
+                  }}
+                >
+                  <Check size={14} strokeWidth={2.8} />
+                  Auto-Adjust to 50 & Save
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
       </div>
   );
 

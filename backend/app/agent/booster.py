@@ -23,7 +23,42 @@ from app.core.user_storage import get_user_browser_lock
 logger = logging.getLogger("agent.booster")
 
 _last_boost_timestamps: Dict[int, float] = {}
-BOOSTER_COOLDOWN_SECONDS = 300  # 5 minutes minimum between manual boosts
+BOOSTER_COOLDOWN_SECONDS = 300  # 5 minutes minimum between rapid boosts
+
+# Daily Tracking for "1 Auto + 1 Manual Per Day" Policy
+_daily_boost_records: Dict[int, Dict[str, Any]] = defaultdict(lambda: {
+    "date": "",
+    "auto_count": 0,
+    "manual_count": 0,
+    "last_boost_time": None
+})
+
+
+def get_today_ist_date() -> str:
+    from datetime import datetime, timezone, timedelta
+    ist_tz = timezone(timedelta(hours=5, minutes=30))
+    return datetime.now(ist_tz).strftime("%Y-%m-%d")
+
+
+def get_user_boost_daily_status(user_id: int = 1) -> Dict[str, Any]:
+    """Returns today's boost activity and remaining allowances for user_id."""
+    today = get_today_ist_date()
+    record = _daily_boost_records[user_id]
+    if record.get("date") != today:
+        record["date"] = today
+        record["auto_count"] = 0
+        record["manual_count"] = 0
+        record["last_boost_time"] = None
+
+    return {
+        "date": today,
+        "auto_count": record["auto_count"],
+        "manual_count": record["manual_count"],
+        "auto_done": record["auto_count"] >= 1,
+        "manual_done": record["manual_count"] >= 1,
+        "can_manual_boost": record["manual_count"] < 1,
+        "last_boost_time": record["last_boost_time"],
+    }
 
 
 def boost_naukri_profile(
@@ -31,11 +66,13 @@ def boost_naukri_profile(
     screenshot_dir: Optional[Path] = None,
     user_id: int = 1,
     bypass_cooldown: bool = False,
+    trigger_source: str = "manual",
 ) -> Dict[str, Any]:
     """
     Touches and refreshes candidate Naukri profile by re-uploading the verified resume PDF scoped to user_id.
     Naukri Resdex updates candidate freshness to 'Today', placing them in the 1st page
     of recruiter active searches.
+    Enforces '1 Auto + 1 Manual Per Day' policy.
     """
     user_lock = get_user_browser_lock(user_id)
     if not user_lock.acquire(blocking=False):
@@ -45,6 +82,28 @@ def boost_naukri_profile(
         }
 
     try:
+        today = get_today_ist_date()
+        daily_record = _daily_boost_records[user_id]
+        if daily_record.get("date") != today:
+            daily_record["date"] = today
+            daily_record["auto_count"] = 0
+            daily_record["manual_count"] = 0
+            daily_record["last_boost_time"] = None
+
+        # 1. Enforce 1 Manual Boost Per Day Limit
+        if trigger_source == "manual" and not bypass_cooldown:
+            if daily_record["manual_count"] >= 1:
+                return {
+                    "status": "daily_limit_reached",
+                    "message": "🎉 Peak Freshness Active! Your profile is already updated today and actively ranked at the top for recruiters. No further boost needed today!",
+                    "date": today,
+                    "auto_count": daily_record["auto_count"],
+                    "manual_count": daily_record["manual_count"],
+                    "can_manual_boost": False,
+                    "last_boost": daily_record["last_boost_time"],
+                }
+
+        # 2. Rolling short anti-spam cooldown (e.g. rapid multi-clicks)
         now_ts = time.time()
         last_boost = _last_boost_timestamps.get(user_id, 0.0)
         if not bypass_cooldown and (now_ts - last_boost) < BOOSTER_COOLDOWN_SECONDS:
@@ -89,6 +148,13 @@ def boost_naukri_profile(
                             "locale": "en-US",
                             "timezone_id": "Asia/Kolkata",
                         }
+
+                        from app.config import get_playwright_proxy_config
+                        proxy_cfg = get_playwright_proxy_config()
+                        if proxy_cfg:
+                            kwargs["proxy"] = proxy_cfg
+                            logger.info(f"Booster routing traffic via proxy: {proxy_cfg.get('server')}")
+
                         if ch:
                             kwargs["channel"] = ch
                         context = p.chromium.launch_persistent_context(**kwargs)
@@ -128,9 +194,15 @@ def boost_naukri_profile(
                 file_input.set_input_files(str(target_resume.resolve()))
                 page.wait_for_timeout(4500)
 
-                # Record successful boost timestamp
+                # Record successful boost timestamp & update daily counters
                 _last_boost_timestamps[user_id] = time.time()
                 now_iso = datetime.now().isoformat()
+                daily_record["last_boost_time"] = now_iso
+                if trigger_source == "auto":
+                    daily_record["auto_count"] += 1
+                else:
+                    daily_record["manual_count"] += 1
+
                 snap_path = None
                 if screenshot_dir:
                     snap_path = screenshot_dir / "step4_naukri_profile_boosted.png"
@@ -140,11 +212,15 @@ def boost_naukri_profile(
                         pass
 
                 context.close()
-                logger.info("✅ Recruiter Profile Booster completed successfully!")
+                logger.info(f"✅ Recruiter Profile Booster completed successfully! (trigger: {trigger_source}, auto: {daily_record['auto_count']}, manual: {daily_record['manual_count']})")
                 return {
                     "status": "success",
                     "message": "Naukri profile boosted successfully! Candidate freshness marked 'Updated Today'.",
                     "timestamp": now_iso,
+                    "date": today,
+                    "auto_count": daily_record["auto_count"],
+                    "manual_count": daily_record["manual_count"],
+                    "can_manual_boost": daily_record["manual_count"] < 1,
                     "screenshot": str(snap_path) if snap_path else None
                 }
 
@@ -163,6 +239,7 @@ async def boost_naukri_profile_live(
     screenshot_dir: Optional[Path] = None,
     user_id: int = 1,
     bypass_cooldown: bool = False,
+    trigger_source: str = "manual",
 ) -> Dict[str, Any]:
     """Async wrapper for boost_naukri_profile scoped to user_id."""
     import asyncio
@@ -172,5 +249,6 @@ async def boost_naukri_profile_live(
         screenshot_dir=screenshot_dir,
         user_id=user_id,
         bypass_cooldown=bypass_cooldown,
+        trigger_source=trigger_source,
     )
 

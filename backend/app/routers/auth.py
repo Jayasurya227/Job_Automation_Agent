@@ -68,25 +68,46 @@ def register_user(
     # 2. Hash password with bcrypt
     hashed_pw = hash_password(payload.password)
 
-    # 3. Persist new user
+    # 3. Check if first user in database (JAI / Admin) or beta applicant
+    existing_user_count = db.query(User).count()
+    is_initial_admin = (existing_user_count == 0)
+
+    # 4. Persist new user
     new_user = User(
         full_name=clean_name,
         email=clean_email,
         password_hash=hashed_pw,
-        is_active=True
+        is_active=True,
+        is_approved=is_initial_admin,
+        role="admin" if is_initial_admin else "candidate",
+        approved_by="System" if is_initial_admin else None,
+        approved_at=datetime.now(timezone.utc) if is_initial_admin else None,
+        approval_requested_at=datetime.now(timezone.utc)
     )
     db.add(new_user)
     db.commit()
     db.refresh(new_user)
 
-    logger.info(f"New user registered successfully: User #{new_user.id} ({new_user.email})")
+    logger.info(f"New user registered: User #{new_user.id} ({new_user.email}) - Approved: {new_user.is_approved}")
 
-    # 4. Generate JWT access token
+    # 5. If user is in private beta waiting for approval:
+    if not new_user.is_approved:
+        return TokenResponse(
+            access_token="",
+            token_type="bearer",
+            status="PENDING_APPROVAL",
+            message=f"Thank you for your interest, {new_user.full_name}. Your account has been submitted for private beta access. You will receive an email confirmation once your access is approved by JAI.",
+            user=UserResponse.model_validate(new_user)
+        )
+
+    # 6. Generate JWT access token for auto-approved Admin
     token = create_access_token(user_id=new_user.id, email=new_user.email)
 
     return TokenResponse(
         access_token=token,
         token_type="bearer",
+        status="ACTIVE",
+        message="Account created and activated successfully.",
         user=UserResponse.model_validate(new_user)
     )
 
@@ -134,14 +155,29 @@ def login_user(
             detail="This account has been deactivated. Please contact support."
         )
 
+    # 4. Check approval status (User #1 or admin is always approved)
+    if not user.is_approved and user.id != 1 and getattr(user, "role", "candidate") != "admin":
+        logger.warning(f"Login blocked: Account pending approval for '{clean_email}'.")
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={
+                "status": "PENDING_APPROVAL",
+                "full_name": user.full_name,
+                "email": user.email,
+                "message": f"Welcome, {user.full_name}. Your account is currently pending private beta approval. You will receive an email once JAI reviews and approves your access."
+            }
+        )
+
     logger.info(f"User logged in successfully: User #{user.id} ({user.email})")
 
-    # 4. Issue JWT access token
+    # 5. Issue JWT access token
     token = create_access_token(user_id=user.id, email=user.email)
 
     return TokenResponse(
         access_token=token,
         token_type="bearer",
+        status="ACTIVE",
+        message="Login successful.",
         user=UserResponse.model_validate(user)
     )
 

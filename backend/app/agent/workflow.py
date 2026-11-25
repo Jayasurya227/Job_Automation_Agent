@@ -314,14 +314,14 @@ def run_application_workflow(
             message="This job has no application URL. Nothing was staged or submitted.",
         )
         return _result(state, tid)
-    # Check strict daily application safety quota (Max 7/day)
+    # Check strict daily application safety quota (Max 7/day) scoped strictly to user_id
     max_daily_apps = getattr(profile.preferences, "autopilot_max_daily_apps", 7) or 7
     with SessionLocal() as db:
-        applied_today = crud.get_applied_today_count(db)
+        applied_today = crud.get_applied_today_count(db, user_id=uid)
         if applied_today >= max_daily_apps and not (requires_human_approval or is_manual_override):
             msg = f"Daily safety quota reached ({applied_today}/{max_daily_apps} applications today). Auto-apply paused to protect your account."
             logger.info(msg)
-            emit_event("autopilot", "quota_reached", {"applied_today": applied_today, "max_daily": max_daily_apps})
+            emit_event(f"autopilot:{uid}", "quota_reached", {"user_id": uid, "applied_today": applied_today, "max_daily": max_daily_apps})
             _mark_blocked(state, status="QUOTA_REACHED", message=msg)
             return _result(state, tid)
 

@@ -43,6 +43,11 @@ class UserResponse(BaseModel):
     email: str
     full_name: str
     is_active: bool
+    is_approved: bool = True
+    role: str = "candidate"
+    approval_requested_at: Optional[datetime] = None
+    approved_at: Optional[datetime] = None
+    approved_by: Optional[str] = None
     created_at: datetime
 
     class Config:
@@ -50,9 +55,11 @@ class UserResponse(BaseModel):
 
 
 class TokenResponse(BaseModel):
-    access_token: str
+    access_token: Optional[str] = ""
     token_type: str = "bearer"
-    user: UserResponse
+    status: str = "ACTIVE"
+    message: Optional[str] = None
+    user: Optional[UserResponse] = None
 
 
 class ForgotPasswordRequest(BaseModel):

@@ -27,6 +27,13 @@ from app.db.crud import (
 )
 from app.utils.event_bus import emit_event
 
+def emit_discovery_progress(payload: dict, user_id: Optional[int] = None, event_type: str = "discovery_progress"):
+    """Emits discovery / autopilot progress events to global and tenant-isolated channels."""
+    emit_event("discovery", event_type, payload)
+    if user_id is not None:
+        emit_event(f"discovery:{user_id}", event_type, payload)
+        emit_event(f"autopilot:{user_id}", event_type, payload)
+
 from collections import defaultdict
 
 logger = logging.getLogger("agent.ingestion")
@@ -116,24 +123,24 @@ async def ingest_single_job(
         ]
         if any(marker in jd_lower for marker in expiry_markers):
             logger.info(f"🚫 EXPIRED JOB PRE-FILTER: '{discovered.title}' at '{discovered.company}' is expired. Discarded immediately before LLM!")
-            emit_event("discovery", "discovery_progress", {
+            emit_discovery_progress({
                 "stage": "expired_skip",
                 "title": discovered.title,
                 "company": discovered.company,
                 "portal": discovered.portal,
                 "message": f"🚫 Skipped expired job: '{discovered.title}' at {discovered.company}"
-            })
+            }, user_id=user_id)
             return None
 
         # 3. Evaluate ATS Match Score via Claude Haiku (Phase 1 AI Brain)
         logger.info(f"Scoring Job with Claude Haiku: '{discovered.title}' at '{discovered.company}'...")
-        emit_event("discovery", "discovery_progress", {
+        emit_discovery_progress({
             "stage": "evaluating",
             "title": discovered.title,
             "company": discovered.company,
             "portal": discovered.portal,
             "message": f"Evaluating ATS match fit with Claude Haiku for '{discovered.title}' at {discovered.company}..."
-        })
+        }, user_id=user_id)
         match_result = await asyncio.to_thread(
             analyze_and_score_job,
             job_description=jd_text,
@@ -153,7 +160,7 @@ async def ingest_single_job(
         # Prevents database and UI clutter. Zero garbage saved.
         if score < min_match_score:
             logger.info(f"🗑️ LOW MATCH ({score}% < {min_match_score}%). Discarded '{discovered.title}' (Not saved to DB).")
-            emit_event("discovery", "discovery_progress", {
+            emit_discovery_progress({
                 "stage": "scored",
                 "title": discovered.title,
                 "company": discovered.company,
@@ -162,7 +169,7 @@ async def ingest_single_job(
                 "status": "Discarded",
                 "recommendation": match_result.recommendation,
                 "message": f"Scored '{discovered.title}': {score}% (< {min_match_score}%) -> Discarded (Zero clutter)!"
-            })
+            }, user_id=user_id)
             return None
 
         # 5. Atomic Save: Only persist high-quality jobs (>= 70%) to SQLite
@@ -237,7 +244,7 @@ async def ingest_single_job(
         )
         maintain_top_active_jobs(db=db)
 
-        emit_event("discovery", "discovery_progress", {
+        emit_discovery_progress({
             "stage": "scored",
             "job_id": job_record.id,
             "title": discovered.title,
@@ -247,7 +254,7 @@ async def ingest_single_job(
             "status": target_status,
             "recommendation": match_result.recommendation,
             "message": f"Scored '{discovered.title}': {score}% match -> Auto-triaged to {target_status}!"
-        })
+        }, user_id=user_id)
 
         return IngestionJobResult(
             job_id=job_record.id,
@@ -338,7 +345,8 @@ async def process_1click_applications(
 
     try:
         profile = load_profile(user_id=user_id)
-        max_daily = getattr(profile.preferences, "autopilot_max_daily_apps", max_daily_limit) or max_daily_limit
+        raw_max = getattr(profile.preferences, "autopilot_max_daily_apps", max_daily_limit) or max_daily_limit
+        max_daily = min(50, max(1, raw_max))
         threshold_score = getattr(profile.preferences, "autopilot_auto_apply_score", min_score) or min_score
     except Exception:
         max_daily = max_daily_limit
@@ -370,16 +378,11 @@ async def process_1click_applications(
             return {"applied_count": 0, "daily_total": applied_today, "status": "EMPTY", "user_id": user_id}
 
         logger.info(f"⚡ Autonomous Agent inspecting {len(candidates)} jobs in Review queue for user {user_id} 1-Click Apply...")
-        emit_event(f"discovery:{user_id}", "discovery_progress", {
-            "stage": "applying",
-            "message": f"Autonomous Agent inspecting {len(candidates)} jobs for 1-Click Apply (Daily Limit: {applied_today}/{max_daily})...",
-            "user_id": user_id,
-        })
-        emit_event("discovery", "discovery_progress", {
+        emit_discovery_progress({
             "stage": "applying",
             "message": f"Autonomous Agent inspecting {len(candidates)} jobs for User {user_id} 1-Click Apply (Daily Limit: {applied_today}/{max_daily})...",
             "user_id": user_id,
-        })
+        }, user_id=user_id)
 
         for job in candidates:
             if applied_today >= max_daily:
@@ -415,7 +418,7 @@ async def process_1click_applications(
                     applied_today += 1
                     applied_in_this_run += 1
                     logger.info(f"✅ Successfully auto-applied to '{job.job_title}' at '{job.company_name}' for User {user_id} ({applied_today}/{max_daily} today).")
-                    emit_event(f"discovery:{user_id}", "discovery_progress", {
+                    emit_discovery_progress({
                         "stage": "applied",
                         "job_id": job.id,
                         "title": job.job_title,
@@ -423,16 +426,7 @@ async def process_1click_applications(
                         "portal": portal_display,
                         "message": f"✅ Auto-applied to '{job.job_title}' at {job.company_name} via {portal_display} ({applied_today}/{max_daily})!",
                         "user_id": user_id,
-                    })
-                    emit_event("discovery", "discovery_progress", {
-                        "stage": "applied",
-                        "job_id": job.id,
-                        "title": job.job_title,
-                        "company": job.company_name,
-                        "portal": portal_display,
-                        "message": f"✅ Auto-applied to '{job.job_title}' at {job.company_name} for User {user_id} ({applied_today}/{max_daily})!",
-                        "user_id": user_id,
-                    })
+                    }, user_id=user_id)
 
                 elif res.status == "ALREADY_APPLIED":
                     crud.create_or_update_application(
@@ -459,7 +453,7 @@ async def process_1click_applications(
                         user_id=user_id,
                     )
                     logger.info(f"🔗 '{job.job_title}' at '{job.company_name}' redirects to external company portal. Triaged to {ext_status}.")
-                    emit_event(f"discovery:{user_id}", "discovery_progress", {
+                    emit_discovery_progress({
                         "stage": "external_skip",
                         "job_id": job.id,
                         "title": job.job_title,
@@ -467,15 +461,15 @@ async def process_1click_applications(
                         "portal": portal_display,
                         "message": f"🔗 '{job.job_title}' at {job.company_name} is an external portal -> Triaged to {ext_status}.",
                         "user_id": user_id,
-                    })
+                    }, user_id=user_id)
 
                 elif res.status == "LOGIN_REQUIRED":
                     logger.warning(f"{portal_display} login session for User {user_id} is disconnected. Halting auto-apply.")
-                    emit_event(f"discovery:{user_id}", "discovery_progress", {
+                    emit_discovery_progress({
                         "stage": "auth_warning",
                         "message": f"{portal_display} login session disconnected. Please connect Naukri in Settings.",
                         "user_id": user_id,
-                    })
+                    }, user_id=user_id)
                     break
 
             except Exception as apply_err:
@@ -564,9 +558,7 @@ async def discover_and_ingest(
             "message": f"Searching {portal_names} in parallel for '{term_str}' in '{loc_str}' ({freshness_label}, {exp_label})...",
             "user_id": user_id,
         }
-        emit_event("discovery", "discovery_progress", progress_payload)
-        if user_id is not None:
-            emit_event(f"discovery:{user_id}", "discovery_progress", progress_payload)
+        emit_discovery_progress(progress_payload, user_id=user_id)
 
         logger.info(f"Triggering parallel end-to-end discovery across {portal_names} for '{term_str}' in '{loc_str}' ({freshness_label}, exp={exp_label}, user_id={user_id})...")
         raw_discovered = await discover_jobs(
@@ -588,9 +580,7 @@ async def discover_and_ingest(
             "message": f"Found {len(raw_discovered)} live postings. Evaluating fit and deduplicating with SQLite...",
             "user_id": user_id,
         }
-        emit_event("discovery", "discovery_progress", disc_payload)
-        if user_id is not None:
-            emit_event(f"discovery:{user_id}", "discovery_progress", disc_payload)
+        emit_discovery_progress(disc_payload, user_id=user_id)
 
         report = await run_autonomous_ingestion(
             discovered_jobs=raw_discovered,
@@ -617,8 +607,6 @@ async def discover_and_ingest(
             "message": f"Discovery complete! {report.auto_applied_count} auto-applied via 1-Click. Remaining high matches queued in Review for tomorrow.",
             "user_id": user_id,
         }
-        emit_event("discovery", "discovery_progress", completed_payload)
-        if user_id is not None:
-            emit_event(f"discovery:{user_id}", "discovery_progress", completed_payload)
+        emit_discovery_progress(completed_payload, user_id=user_id)
 
         return report

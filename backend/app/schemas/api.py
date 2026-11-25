@@ -58,6 +58,8 @@ class JobListItem(BaseModel):
     match_score: Optional[int] = None
     recommendation: Optional[str] = None
     status: str
+    portal_status: Optional[str] = None
+    portal_updated_at: Optional[str] = None
     tailored_resume_tex_path: Optional[str] = ""
     tailored_resume_pdf_path: Optional[str] = None
     applied_at: Optional[str] = None
@@ -81,6 +83,8 @@ class JobDetailResponse(BaseModel):
     key_strengths: List[str] = []
     summary_reasoning: Optional[str] = None
     status: str = "Saved"
+    portal_status: Optional[str] = None
+    portal_updated_at: Optional[str] = None
     tailored_resume_tex_path: str = ""
     tailored_resume_pdf_path: Optional[str] = None
     cold_email_subject: str = ""
@@ -109,7 +113,7 @@ class DiscoverJobsRequest(BaseModel):
     location: Optional[str] = Field(default=None, description="Target location or 'Remote'")
     locations: Optional[List[str]] = Field(default=None, description="List of target locations to scrape dynamically")
     portals: Optional[List[str]] = Field(default=["naukri"], description="List of job portals to scrape")
-    results_wanted: int = Field(default=25, ge=1, le=150, description="Number of results to query per portal")
+    results_wanted: int = Field(default=25, ge=1, le=50, description="Number of results to query per portal (Safe limit: 1-50 for anti-bot compliance)")
     freshness_days: Optional[int] = Field(default=1, ge=0, le=30, description="Posting freshness in days (1 = last 24 hours)")
     experience_level: Optional[str] = Field(default=None, description="Experience level filter (e.g. '0-1', '1-2', '2-4', 'all')")
     min_match_score: int = Field(default=READY_MATCH_THRESHOLD, ge=0, le=100, description="Minimum match score to mark job as Ready")

@@ -66,3 +66,13 @@ output/snapshots/
 output/resumes/
 *.log
 *.tmp
+
+# Multi-Tenant Private Data & Resumes Protection (Zero-Leak)
+data/*.db
+data/*.db-wal
+data/*.db-shm
+data/*.sqlite
+data/*.sqlite3
+data/jobs.db
+data/users/*
+output/*

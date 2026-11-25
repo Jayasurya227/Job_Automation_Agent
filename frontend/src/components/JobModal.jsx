@@ -12,7 +12,6 @@ import {
   Check, 
   Globe, 
   Share2, 
-  Download,
   CheckCircle2,
   AlertCircle,
   Loader2,
@@ -125,19 +124,81 @@ export default function JobModal({
 
           <div className="job-modal-header-actions">
             {job && (
-              job.status === 'Applied' ? (
-                <span className="badge badge-emerald" style={{ padding: '5px 12px', fontSize: '0.8rem', display: 'flex', alignItems: 'center', gap: '5px', flexShrink: 0 }}>
-                  <CheckCircle2 size={13} /> Applied
-                </span>
-              ) : isExternalJob ? (
-                <span className="badge" style={{ padding: '5px 12px', fontSize: '0.8rem', display: 'flex', alignItems: 'center', gap: '5px', background: 'rgba(234, 179, 8, 0.12)', color: '#b45309', border: '1px solid rgba(234, 179, 8, 0.3)', flexShrink: 0 }}>
-                  <ExternalLink size={13} /> External Portal
-                </span>
-              ) : (
-                <span className="badge badge-cyan" style={{ padding: '5px 12px', fontSize: '0.8rem', display: 'flex', alignItems: 'center', gap: '5px', flexShrink: 0 }}>
-                  <Zap size={13} /> 1-Click Apply Ready
-                </span>
-              )
+              <>
+                {job.portal_status && (() => {
+                  const norm = String(job.portal_status).trim().toUpperCase().replace(/\s+/g, '_');
+                  const isShortlisted = norm === 'SHORTLISTED' || (norm.includes('SHORTLISTED') && !norm.includes('NOT_SHORTLISTED'));
+                  const isViewed = norm === 'RESUME_VIEWED' || norm.includes('VIEWED');
+                  const isNotShortlisted = norm === 'NOT_SHORTLISTED' || norm.includes('NOT_SHORTLISTED');
+                  const isInvite = norm === 'JOB_INVITE' || norm.includes('INVITE');
+                  const isContacted = norm === 'RECRUITER_EMAILED' || norm.includes('EMAILED') || norm.includes('CONTACTED');
+
+                  let label = job.portal_status;
+                  let bg = '#ecfdf5';
+                  let color = '#047857';
+                  let border = '#a7f3d0';
+
+                  if (isShortlisted) {
+                    label = '⭐ Shortlisted';
+                    bg = '#fffbeb';
+                    color = '#b45309';
+                    border = '#fde68a';
+                  } else if (isViewed) {
+                    label = '👁️ Viewed by Recruiter';
+                    bg = '#ecfdf5';
+                    color = '#047857';
+                    border = '#a7f3d0';
+                  } else if (isNotShortlisted) {
+                    label = '✕ Not Shortlisted';
+                    bg = '#f3f4f6';
+                    color = '#4b5563';
+                    border = '#e5e7eb';
+                  } else if (isInvite) {
+                    label = '✉️ Job Invitation';
+                    bg = '#f5f3ff';
+                    color = '#6d28d9';
+                    border = '#ddd6fe';
+                  } else if (isContacted) {
+                    label = '📩 Recruiter Contacted';
+                    bg = '#eff6ff';
+                    color = '#1d4ed8';
+                    border = '#bfdbfe';
+                  }
+
+                  return (
+                    <span
+                      className="badge"
+                      style={{
+                        padding: '5px 12px',
+                        fontSize: '0.8rem',
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '5px',
+                        flexShrink: 0,
+                        background: bg,
+                        color: color,
+                        border: `1px solid ${border}`,
+                        fontWeight: 700
+                      }}
+                    >
+                      {label}
+                    </span>
+                  );
+                })()}
+                {job.status === 'Applied' ? (
+                  <span className="badge badge-emerald" style={{ padding: '5px 12px', fontSize: '0.8rem', display: 'flex', alignItems: 'center', gap: '5px', flexShrink: 0 }}>
+                    <CheckCircle2 size={13} /> Applied
+                  </span>
+                ) : isExternalJob ? (
+                  <span className="badge" style={{ padding: '5px 12px', fontSize: '0.8rem', display: 'flex', alignItems: 'center', gap: '5px', background: 'rgba(234, 179, 8, 0.12)', color: '#b45309', border: '1px solid rgba(234, 179, 8, 0.3)', flexShrink: 0 }}>
+                    <ExternalLink size={13} /> External Portal
+                  </span>
+                ) : (
+                  <span className="badge badge-cyan" style={{ padding: '5px 12px', fontSize: '0.8rem', display: 'flex', alignItems: 'center', gap: '5px', flexShrink: 0 }}>
+                    <Zap size={13} /> 1-Click Apply Ready
+                  </span>
+                )}
+              </>
             )}
 
             <button
@@ -334,61 +395,7 @@ export default function JobModal({
         </div>
 
         {/* Modal Footer */}
-        <div className="job-modal-footer" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            {job?.id && (
-              <a
-                href={api.downloadTailoredResumePdfUrl(job.id)}
-                download
-                className="btn btn-secondary btn-sm"
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '6px',
-                  fontWeight: 600,
-                  fontSize: '0.82rem',
-                  padding: '7px 12px'
-                }}
-                title="Download ATS Resume PDF for this job"
-              >
-                <Download size={14} /> Resume (PDF)
-              </a>
-            )}
-            {job?.job_url && job?.status !== 'Applied' && (
-              <button
-                type="button"
-                className="btn btn-primary btn-sm"
-                onClick={() => {
-                  if (isExternalJob) {
-                    openExternalJobLink(job.job_url);
-                  } else if (onApply) {
-                    onClose();
-                    onApply(job);
-                  } else {
-                    openExternalJobLink(job.job_url);
-                  }
-                }}
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '6px',
-                  fontWeight: 600,
-                  fontSize: '0.82rem',
-                  padding: '7px 14px'
-                }}
-              >
-                {isExternalJob ? (
-                  <>
-                    <ExternalLink size={14} /> Open External Site ↗
-                  </>
-                ) : (
-                  <>
-                    <Zap size={14} /> 1-Click Apply
-                  </>
-                )}
-              </button>
-            )}
-          </div>
+        <div className="job-modal-footer">
           <button 
             type="button" 
             className="btn btn-secondary btn-sm job-modal-close-btn" 

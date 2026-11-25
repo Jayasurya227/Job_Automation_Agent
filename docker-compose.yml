@@ -20,8 +20,8 @@ services:
       - PYTHONUNBUFFERED=1
       - DATABASE_URL=sqlite:////app/data/jobs.db
       - PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
-      - JWT_SECRET_KEY=${JWT_SECRET_KEY:-${SECRET_KEY:-autonomous_job_agent_super_secret_jwt_key_2026_production}}
-      - ENVIRONMENT=${ENVIRONMENT:-development}
+      - JWT_SECRET_KEY=${JWT_SECRET_KEY:-${SECRET_KEY:-}}
+      - ENVIRONMENT=${ENVIRONMENT:-production}
     volumes:
       # Persistent SQLite database, multi-tenant user storage vaults, and browser cookies
       - ./backend/data:/app/data
@@ -31,6 +31,7 @@ services:
       - "${BACKEND_PORT:-8000}:8000"
     # Chromium Shared Memory allocation: Prevents /dev/shm OOM crashes on heavy SPAs
     shm_size: "2gb"
+    command: ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1"]
     security_opt:
       - no-new-privileges:true
     healthcheck:

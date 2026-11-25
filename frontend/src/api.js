@@ -28,7 +28,18 @@ export function getCurrentUserId() {
     if (!token) return null;
     const parts = token.split('.');
     if (parts.length !== 3) return null;
-    const payload = JSON.parse(atob(parts[1]));
+    // Standard RFC 7519 Base64URL decoding with padding and UTF-8 normalization
+    let base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    while (base64.length % 4 !== 0) {
+      base64 += '=';
+    }
+    const jsonPayload = decodeURIComponent(
+      atob(base64)
+        .split('')
+        .map((c) => '%' + ('00' + c.charCodeAt(0).toString(16)).slice(-2))
+        .join('')
+    );
+    const payload = JSON.parse(jsonPayload);
     return payload.sub ? Number(payload.sub) : null;
   } catch {
     return null;
@@ -92,7 +103,7 @@ async function request(endpoint, options = {}) {
       const isAuthEndpoint = endpoint.startsWith('/api/auth/login') ||
                              endpoint.startsWith('/api/auth/register') ||
                              endpoint.startsWith('/api/auth/forgot-password');
-      if (!isAuthEndpoint) {
+      if (!isAuthEndpoint && getAuthToken()) {
         clearAuthToken();
         if (typeof window !== 'undefined') {
           window.dispatchEvent(new CustomEvent('auth:expired'));
@@ -100,15 +111,20 @@ async function request(endpoint, options = {}) {
       }
     }
     let errorDetail = `Request failed with status ${response.status}`;
+    let rawJson = null;
     try {
-      const errorJson = await response.json();
-      errorDetail = errorJson.detail || errorJson.message || errorDetail;
+      rawJson = await response.json();
+      errorDetail = rawJson.detail || rawJson.message || errorDetail;
     } catch {
       // fallback to status text
       errorDetail = response.statusText || errorDetail;
     }
-    const err = new Error(errorDetail);
+    const messageStr = typeof errorDetail === 'string'
+      ? errorDetail
+      : (errorDetail?.message || JSON.stringify(errorDetail));
+    const err = new Error(messageStr);
     err.status = response.status;
+    err.detail = rawJson?.detail || errorDetail;
     throw err;
   }
 
@@ -272,11 +288,14 @@ export const api = {
 
   // Auto-Pilot Autonomous Background Engine
   getAutopilotStatus: () => request('/api/autopilot/status'),
+  toggleAutopilot: () => request('/api/autopilot/toggle', { method: 'POST' }),
   runAutopilotNow: () => request('/api/autopilot/run-now', { method: 'POST' }),
   boostProfile: () => request('/api/autopilot/boost-profile', { method: 'POST' }),
+  getBoostStatus: () => request('/api/autopilot/boost-status'),
 
   // Portal Persistent Session (Naukri Safe OTP Login)
   getNaukriSessionStatus: () => request('/api/portals/naukri/session-status'),
+  disconnectNaukriSession: () => request('/api/portals/naukri/disconnect', { method: 'POST' }),
   launchNaukriSession: () => request('/api/portals/naukri/launch-session', { method: 'POST' }),
   connectNaukriMobile: (data) => request('/api/portals/naukri/connect-mobile', {
     method: 'POST',
@@ -306,6 +325,39 @@ export const api = {
     method: 'POST',
     body: JSON.stringify({ session_id: sessionId }),
   }),
+
+  // Naukri Recruiter Actions & Status Tracking (Phase 1 Closed Loop)
+  getNaukriStats: () => request('/api/naukri/stats'),
+  getNaukriNotifications: (limit = 50) => request(`/api/naukri/notifications?limit=${limit}`),
+  markNaukriNotificationsRead: () => request('/api/naukri/notifications/mark-read', { method: 'POST' }),
+  markNaukriNotificationReadSingle: (notificationId) =>
+    request(`/api/naukri/notifications/${notificationId}/mark-read`, { method: 'POST' }),
+  syncNaukriStatus: () => request('/api/naukri/sync-status', { method: 'POST' }),
+
+  // Feature 2: Market Demand Intelligence & Skill-Gap Rejection Radar
+  getMarketRadarInsights: () => request('/api/analytics/market-radar'),
+
+  // Feedback & Wall of Love Testimonials
+  submitFeedback: (payload) => request('/api/feedback', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  }),
+  getFeedbackSummary: () => request('/api/feedback/summary'),
+  getAllFeedbacksAdmin: (skip = 0, limit = 50) => request(`/api/feedback/all?skip=${skip}&limit=${limit}`),
+  deleteFeedback: (feedbackId) => request(`/api/feedback/${feedbackId}`, { method: 'DELETE' }),
+
+  // JAI's Private Beta Admin Portal
+  getAdminStats: () => request('/api/admin/stats'),
+  getAdminUsers: (filterStatus = 'all', search = '') =>
+    request(`/api/admin/users?filter_status=${filterStatus}${search ? `&search=${encodeURIComponent(search)}` : ''}`),
+  approveAdminUser: (userId) =>
+    request(`/api/admin/users/${userId}/approve`, { method: 'POST' }),
+  revokeAdminUser: (userId) =>
+    request(`/api/admin/users/${userId}/revoke`, { method: 'POST' }),
+  deleteAdminUser: (userId) =>
+    request(`/api/admin/users/${userId}`, { method: 'DELETE' }),
+  resendWelcomeEmail: (userId) =>
+    request(`/api/admin/users/${userId}/send-welcome-email`, { method: 'POST' }),
 
   // Sub-Phase 5.1: Server-Sent Events (SSE) Real-Time Subscription
   subscribeToEvents: (topic = 'all', onEvent, onError) => {

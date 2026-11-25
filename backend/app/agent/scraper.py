@@ -31,6 +31,13 @@ from app.db.session import SessionLocal
 from app.db.crud import job_exists
 from app.utils.event_bus import emit_event
 
+def emit_scraper_progress(payload: dict, target_uid: Optional[int] = None):
+    """Emits scraper progress events to global and user-scoped channels."""
+    emit_event("discovery", "discovery_progress", payload)
+    if target_uid is not None:
+        emit_event(f"discovery:{target_uid}", "discovery_progress", payload)
+        emit_event(f"autopilot:{target_uid}", "discovery_progress", payload)
+
 logger = logging.getLogger("agent.scraper")
 
 PROFILE_PATH = Path(__file__).resolve().parent.parent.parent / "profile.json"
@@ -597,6 +604,12 @@ def _scrape_naukri_sync(
         "ignore_https_errors": True,
     }
 
+    from app.config import get_playwright_proxy_config
+    proxy_cfg = get_playwright_proxy_config()
+    if proxy_cfg:
+        launch_kwargs["proxy"] = proxy_cfg
+        logger.info(f"Scraper routing traffic via proxy: {proxy_cfg.get('server')}")
+
     logger.info(f"Launching Naukri sync worker thread (channel='chrome', freshness={freshness_days}d, exp={experience_level}): {url}")
     raw_jobs: List[DiscoveredJob] = []
 
@@ -647,12 +660,12 @@ def _scrape_naukri_sync(
             )
 
             logger.info(f"Navigating to Naukri Page {page_no}/{max_pages}: {page_url}")
-            emit_event("discovery", "discovery_progress", {
+            emit_scraper_progress({
                 "stage": "page_scanning",
                 "page": page_no,
                 "total_pages": max_pages,
                 "message": f"🔍 Scanning Page {page_no}/{max_pages} on Naukri for '{search_term}'..."
-            })
+            }, target_uid=target_uid)
 
             try:
                 page.goto(page_url, wait_until="domcontentloaded", timeout=30000)
@@ -761,14 +774,14 @@ def _scrape_naukri_sync(
                     continue
 
             # Emit live SSE progress event after completing current page
-            emit_event("discovery", "discovery_progress", {
+            emit_scraper_progress({
                 "stage": "page_scanned",
                 "page": page_no,
                 "total_pages": max_pages,
                 "page_jobs_added": page_cards_added,
                 "total_collected": len(raw_jobs),
                 "message": f"🔍 Page {page_no}/{max_pages} scanned... ({len(raw_jobs)} relevant jobs found across pages)"
-            })
+            }, target_uid=target_uid)
 
             if is_end:
                 logger.info(f"Stopping pagination at page {page_no}: {end_reason}")
@@ -783,7 +796,7 @@ def _scrape_naukri_sync(
         fresh_jobs = []
         try:
             for j in raw_jobs:
-                if not job_exists(db, job_url=j.job_url, title=j.title, company=j.company):
+                if not job_exists(db, job_url=j.job_url, title=j.title, company=j.company, user_id=target_uid):
                     fresh_jobs.append(j)
                 else:
                     logger.debug(f"Skipping known job: {j.title} at {j.company}")
@@ -797,25 +810,25 @@ def _scrape_naukri_sync(
         valid_active_jobs = []
         for idx, job in enumerate(jobs_to_process):
             try:
-                emit_event("discovery", "discovery_progress", {
+                emit_scraper_progress({
                     "stage": "deep_fetch",
                     "title": job.title,
                     "company": job.company,
                     "current": idx + 1,
                     "total": len(jobs_to_process),
                     "message": f"Extracting 100% full job description for '{job.title}' at {job.company} ({idx+1}/{len(jobs_to_process)})..."
-                })
+                }, target_uid=target_uid)
                 full_jd, apply_type, is_already_applied, is_expired = _fetch_naukri_full_description_sync(page, job.job_url, fallback_desc=job.description)
 
                 if is_expired:
                     logger.info(f"🚫 EXPIRED JOB FILTERED: '{job.title}' at '{job.company}' is expired on Naukri. Skipping immediately!")
-                    emit_event("discovery", "discovery_progress", {
+                    emit_scraper_progress({
                         "stage": "expired_skip",
                         "title": job.title,
                         "company": job.company,
                         "portal": "naukri",
                         "message": f"🚫 Skipped expired job: '{job.title}' at {job.company}"
-                    })
+                    }, target_uid=target_uid)
                     continue
 
                 if full_jd and len(full_jd) > len(job.description):

@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import { 
   Shield, 
   Loader2,
@@ -9,8 +10,13 @@ import {
   Smartphone,
   ShieldCheck,
   RotateCcw,
+  LogOut,
+  AlertTriangle,
+  X,
+  Rocket,
+  Sparkles,
 } from 'lucide-react';
-import { api } from '../api';
+import { api, getCurrentUserId, getAuthToken } from '../api';
 
 export default function AccountsSettings({ notify }) {
   const [loading, setLoading] = useState(true);
@@ -27,9 +33,17 @@ export default function AccountsSettings({ notify }) {
   const [isVerifyingOtp, setIsVerifyingOtp] = useState(false);
   const [otpError, setOtpError] = useState('');
 
+  // Disconnect Confirmation Modal State
+  const [confirmDisconnectOpen, setConfirmDisconnectOpen] = useState(false);
+
+  // Daily Freshness Limit Reassurance Modal State
+  const [boostLimitModalOpen, setBoostLimitModalOpen] = useState(false);
+
   // Naukri session status
   const [refreshingNaukriSession, setRefreshingNaukriSession] = useState(false);
   const [isBoostingProfile, setIsBoostingProfile] = useState(false);
+  const [isDisconnectingSession, setIsDisconnectingSession] = useState(false);
+  const currentUserId = getCurrentUserId();
   const [naukriSessionInfo, setNaukriSessionInfo] = useState({
     connected: false,
     status: 'unconfigured',
@@ -68,11 +82,38 @@ export default function AccountsSettings({ notify }) {
   };
 
   const handleBoostProfile = async () => {
+    // If client already knows daily manual boost was completed today, show friendly protection modal immediately
+    if (naukriSessionInfo?.boost_status?.manual_done) {
+      setBoostLimitModalOpen(true);
+      return;
+    }
+
     setIsBoostingProfile(true);
     try {
       const res = await api.boostProfile();
       if (res?.status === 'success') {
         if (notify) notify('🚀 Naukri Profile Boosted! Resdex freshness updated to Active Today.', 'success');
+        setNaukriSessionInfo(prev => ({
+          ...prev,
+          boost_status: {
+            ...prev?.boost_status,
+            manual_done: true,
+            manual_count: (prev?.boost_status?.manual_count || 0) + 1,
+            can_manual_boost: false,
+          }
+        }));
+      } else if (res?.status === 'daily_limit_reached') {
+        setNaukriSessionInfo(prev => ({
+          ...prev,
+          boost_status: {
+            ...prev?.boost_status,
+            manual_done: true,
+            can_manual_boost: false,
+          }
+        }));
+        setBoostLimitModalOpen(true);
+      } else if (res?.status === 'already_boosted' || res?.status === 'cooldown_active') {
+        if (notify) notify(res?.message || 'Naukri profile was refreshed recently. Resdex freshness is active.', 'info');
       } else {
         if (notify) notify(res?.message || 'Profile boost notice', 'error');
       }
@@ -80,6 +121,24 @@ export default function AccountsSettings({ notify }) {
       if (notify) notify(`Profile boost error: ${err.message}`, 'error');
     } finally {
       setIsBoostingProfile(false);
+    }
+  };
+
+  const handleDisconnectNaukri = () => {
+    setConfirmDisconnectOpen(true);
+  };
+
+  const handleConfirmDisconnect = async () => {
+    try {
+      setIsDisconnectingSession(true);
+      await api.disconnectNaukriSession();
+      setNaukriSessionInfo({ connected: false, status: 'unconfigured', message: 'Session disconnected' });
+      setConfirmDisconnectOpen(false);
+      if (notify) notify("Naukri session disconnected successfully.", "info");
+    } catch (err) {
+      if (notify) notify("Failed to disconnect Naukri session: " + err.message, "error");
+    } finally {
+      setIsDisconnectingSession(false);
     }
   };
 
@@ -169,6 +228,57 @@ export default function AccountsSettings({ notify }) {
     setOtpValue('');
     setOtpError('');
   };
+
+  // Escape key handler for confirmation & limit modals
+  useEffect(() => {
+    function handleKeyDown(e) {
+      if (e.key === 'Escape') {
+        if (confirmDisconnectOpen && !isDisconnectingSession) {
+          setConfirmDisconnectOpen(false);
+        }
+        if (boostLimitModalOpen) {
+          setBoostLimitModalOpen(false);
+        }
+      }
+    }
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [confirmDisconnectOpen, isDisconnectingSession, boostLimitModalOpen]);
+
+  // Clean up any pending headless session if the user navigates away or modal unmounts
+  useEffect(() => {
+    return () => {
+      if (activeSessionId) {
+        api.cancelNaukriMobileSession(activeSessionId).catch(() => {});
+      }
+    };
+  }, [activeSessionId]);
+
+  // Clean up session if the user refreshes or closes the browser tab while OTP is waiting
+  useEffect(() => {
+    const handleBeforeUnload = () => {
+      if (activeSessionId) {
+        try {
+          const token = getAuthToken();
+          fetch('/api/portals/naukri/cancel-mobile', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              ...(token ? { 'Authorization': `Bearer ${token}` } : {}),
+            },
+            body: JSON.stringify({ session_id: activeSessionId }),
+            keepalive: true,
+          }).catch(() => {});
+        } catch {
+          // ignore
+        }
+      }
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => {
+      window.removeEventListener('beforeunload', handleBeforeUnload);
+    };
+  }, [activeSessionId]);
 
   useEffect(() => {
     loadSessions();
@@ -262,43 +372,116 @@ export default function AccountsSettings({ notify }) {
               </p>
             </div>
 
-            <div className="portal-actions-footer" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px' }}>
-              <div style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+            <div className="portal-actions-footer" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '10px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
+                {/* 1. Re-connect Session */}
                 <button
                   type="button"
                   onClick={() => setIsReconnecting(true)}
-                  className="portal-reconnect-btn"
+                  title="Refresh or reconnect Naukri session with a new OTP"
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: '7px',
+                    padding: '8px 14px',
+                    fontSize: '0.82rem',
+                    fontWeight: 600,
+                    borderRadius: '10px',
+                    border: '1.5px solid rgba(249, 115, 22, 0.45)',
+                    background: 'rgba(255, 247, 237, 0.95)',
+                    color: '#c2410c',
+                    cursor: 'pointer',
+                    transition: 'all 0.15s ease',
+                    boxShadow: '0 1px 3px rgba(249, 115, 22, 0.10)',
+                    lineHeight: 1.2
+                  }}
+                  onMouseEnter={(e) => { e.currentTarget.style.backgroundColor = 'rgba(254, 237, 213, 0.95)'; e.currentTarget.style.borderColor = '#ea580c'; }}
+                  onMouseLeave={(e) => { e.currentTarget.style.backgroundColor = 'rgba(255, 247, 237, 0.95)'; e.currentTarget.style.borderColor = 'rgba(249, 115, 22, 0.45)'; }}
                 >
-                  <RotateCcw size={14} />
+                  <RotateCcw size={14} strokeWidth={2.2} style={{ flexShrink: 0 }} />
                   <span>Re-connect Session</span>
                 </button>
+
+                {/* 2. Disconnect Session */}
+                <button
+                  type="button"
+                  onClick={handleDisconnectNaukri}
+                  disabled={isDisconnectingSession}
+                  title="Disconnect Naukri session and stop background tracker"
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: '7px',
+                    padding: '8px 14px',
+                    fontSize: '0.82rem',
+                    fontWeight: 600,
+                    borderRadius: '10px',
+                    border: '1.5px solid rgba(244, 63, 94, 0.45)',
+                    background: 'rgba(255, 241, 242, 0.95)',
+                    color: '#e11d48',
+                    cursor: isDisconnectingSession ? 'not-allowed' : 'pointer',
+                    transition: 'all 0.15s ease',
+                    boxShadow: '0 1px 3px rgba(244, 63, 94, 0.10)',
+                    lineHeight: 1.2
+                  }}
+                  onMouseEnter={(e) => { if (!isDisconnectingSession) { e.currentTarget.style.backgroundColor = 'rgba(255, 228, 230, 0.95)'; e.currentTarget.style.borderColor = '#e11d48'; } }}
+                  onMouseLeave={(e) => { if (!isDisconnectingSession) { e.currentTarget.style.backgroundColor = 'rgba(255, 241, 242, 0.95)'; e.currentTarget.style.borderColor = 'rgba(244, 63, 94, 0.45)'; } }}
+                >
+                  <LogOut size={14} strokeWidth={2.2} style={{ flexShrink: 0 }} />
+                  <span>{isDisconnectingSession ? 'Disconnecting...' : 'Disconnect Session'}</span>
+                </button>
+
+                {/* 3. Boost Profile (Active Today) */}
                 <button
                   type="button"
                   onClick={handleBoostProfile}
                   disabled={isBoostingProfile}
-                  className="btn btn-primary"
+                  title={naukriSessionInfo?.boost_status?.manual_done ? "Peak freshness active for today. Click to view status." : "Touches candidate resume on Naukri to index as 'Active Today' in recruiter searches"}
                   style={{
                     display: 'inline-flex',
                     alignItems: 'center',
-                    gap: '6px',
-                    padding: '6px 12px',
-                    fontSize: '0.78rem',
-                    borderRadius: '6px',
-                    background: 'linear-gradient(135deg, #059669 0%, #10b981 100%)',
-                    color: '#fff',
-                    border: 'none',
-                    cursor: isBoostingProfile ? 'not-allowed' : 'pointer',
+                    justifyContent: 'center',
+                    gap: '7px',
+                    padding: '8px 15px',
+                    fontSize: '0.82rem',
                     fontWeight: 600,
-                    boxShadow: '0 2px 5px rgba(16, 185, 129, 0.25)',
+                    borderRadius: '10px',
+                    background: naukriSessionInfo?.boost_status?.manual_done 
+                      ? 'linear-gradient(135deg, #047857 0%, #065f46 100%)' 
+                      : 'linear-gradient(135deg, #059669 0%, #047857 100%)',
+                    color: '#ffffff',
+                    border: '1.5px solid #047857',
+                    cursor: isBoostingProfile ? 'not-allowed' : 'pointer',
+                    transition: 'all 0.15s ease',
+                    boxShadow: '0 2px 7px rgba(5, 150, 105, 0.28)',
+                    lineHeight: 1.2
                   }}
-                  title="Touches candidate resume on Naukri to index as 'Active Today' in recruiter searches"
+                  onMouseEnter={(e) => { if (!isBoostingProfile) { e.currentTarget.style.boxShadow = '0 4px 12px rgba(5, 150, 105, 0.38)'; } }}
+                  onMouseLeave={(e) => { if (!isBoostingProfile) { e.currentTarget.style.boxShadow = '0 2px 7px rgba(5, 150, 105, 0.28)'; } }}
                 >
-                  <span>{isBoostingProfile ? '⏳ Boosting...' : '🚀 Boost Profile (Active Today)'}</span>
+                  {isBoostingProfile ? (
+                    <>
+                      <Loader2 size={14} className="spin" style={{ flexShrink: 0 }} />
+                      <span>Boosting...</span>
+                    </>
+                  ) : naukriSessionInfo?.boost_status?.manual_done ? (
+                    <>
+                      <CheckCircle2 size={14} strokeWidth={2.2} style={{ flexShrink: 0, color: '#a7f3d0' }} />
+                      <span>Profile Boosted Today</span>
+                    </>
+                  ) : (
+                    <>
+                      <Rocket size={14} style={{ flexShrink: 0 }} />
+                      <span>Boost Profile (Active Today)</span>
+                    </>
+                  )}
                 </button>
               </div>
 
               <span className="portal-path-indicator">
-                Vault: <code>backend/data/browser_session/</code>
+                Vault: <code>{currentUserId ? `backend/data/users/${currentUserId}/browser_session/` : 'backend/data/browser_session/'}</code>
               </span>
             </div>
           </div>
@@ -360,9 +543,24 @@ export default function AccountsSettings({ notify }) {
       </div>
 
       {/* STEP 4: INTERACTIVE OTP MODAL POPUP FOR NAUKRI MOBILE */}
-      {otpModalOpen && (
-        <div className="portal-otp-overlay">
-          <div className="portal-otp-dialog">
+      {otpModalOpen && createPortal(
+        <div 
+          className="portal-otp-overlay"
+          style={{
+            position: 'fixed',
+            inset: 0,
+            width: '100vw',
+            height: '100vh',
+            zIndex: 999999,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '16px',
+            boxSizing: 'border-box',
+            overflowY: 'auto'
+          }}
+        >
+          <div className="portal-otp-dialog" style={{ margin: 'auto', maxHeight: 'calc(100vh - 32px)', overflowY: 'auto' }}>
             <div className="portal-otp-icon-wrapper" style={{ background: 'rgba(234, 88, 12, 0.1)', color: '#ea580c' }}>
               <ShieldCheck size={30} />
             </div>
@@ -422,7 +620,415 @@ export default function AccountsSettings({ notify }) {
               </div>
             </form>
           </div>
-        </div>
+        </div>,
+        document.body
+      )}
+
+      {/* Disconnect Naukri Session Confirmation Modal */}
+      {confirmDisconnectOpen && createPortal(
+        <div 
+          role="dialog"
+          aria-modal="true"
+          onClick={() => {
+            if (!isDisconnectingSession) setConfirmDisconnectOpen(false);
+          }}
+          style={{
+            position: 'fixed',
+            top: 0,
+            left: 0,
+            right: 0,
+            bottom: 0,
+            width: '100vw',
+            height: '100vh',
+            backgroundColor: 'rgba(15, 23, 42, 0.65)',
+            backdropFilter: 'blur(8px)',
+            WebkitBackdropFilter: 'blur(8px)',
+            zIndex: 999999,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '16px',
+            boxSizing: 'border-box',
+            overflowY: 'auto',
+            animation: 'fadeIn 0.18s ease-out',
+          }}
+        >
+          <div 
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              width: '100%',
+              maxWidth: '460px',
+              maxHeight: 'calc(100vh - 32px)',
+              background: '#ffffff',
+              borderRadius: '16px',
+              border: '1px solid #e2e8f0',
+              boxShadow: '0 25px 50px -12px rgba(15, 23, 42, 0.35), 0 0 0 1px rgba(0, 0, 0, 0.05)',
+              overflowY: 'auto',
+              display: 'flex',
+              flexDirection: 'column',
+              margin: 'auto',
+              boxSizing: 'border-box',
+            }}
+          >
+            {/* Header */}
+            <div style={{
+              padding: '16px 20px',
+              borderBottom: '1px solid #f1f5f9',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              background: 'linear-gradient(135deg, #fff1f2 0%, #fef2f2 100%)',
+              flexShrink: 0
+            }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                <div style={{
+                  width: '36px',
+                  height: '36px',
+                  borderRadius: '10px',
+                  background: '#fee2e2',
+                  border: '1px solid #fecdd3',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  color: '#dc2626',
+                  flexShrink: 0
+                }}>
+                  <AlertTriangle size={20} />
+                </div>
+                <div>
+                  <h3 style={{ margin: 0, fontSize: '1.02rem', fontWeight: 800, color: '#991b1b', letterSpacing: '-0.01em' }}>
+                    Disconnect Session?
+                  </h3>
+                  <span style={{ fontSize: '0.72rem', color: '#b91c1c' }}>
+                    Naukri Safe 1-Click Login
+                  </span>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setConfirmDisconnectOpen(false)}
+                disabled={isDisconnectingSession}
+                style={{
+                  background: '#ffffff',
+                  border: '1px solid #fecdd3',
+                  borderRadius: '8px',
+                  padding: '5px',
+                  cursor: isDisconnectingSession ? 'not-allowed' : 'pointer',
+                  color: '#991b1b',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  transition: 'all 0.15s ease'
+                }}
+                onMouseEnter={(e) => { e.currentTarget.style.backgroundColor = '#fee2e2'; }}
+                onMouseLeave={(e) => { e.currentTarget.style.backgroundColor = '#ffffff'; }}
+                title="Cancel"
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            {/* Body */}
+            <div style={{ padding: '18px 20px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
+              <p style={{ margin: 0, fontSize: '0.86rem', color: '#334155', lineHeight: 1.5 }}>
+                Are you sure you want to disconnect your <strong>Naukri persistent session</strong>?
+              </p>
+
+              {/* Warning list card */}
+              <div style={{
+                background: '#fffbeb',
+                border: '1px solid #fef3c7',
+                borderRadius: '10px',
+                padding: '12px 14px',
+                fontSize: '0.78rem',
+                color: '#92400e',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '8px'
+              }}>
+                <div style={{ fontWeight: 700, color: '#b45309', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                  <span>⚠️ What happens when you disconnect:</span>
+                </div>
+                <div style={{ display: 'flex', alignItems: 'flex-start', gap: '6px' }}>
+                  <span>•</span>
+                  <span><strong>Autonomous Auto-Apply Stops:</strong> The agent cannot apply to Naukri 1-Click jobs autonomously.</span>
+                </div>
+                <div style={{ display: 'flex', alignItems: 'flex-start', gap: '6px' }}>
+                  <span>•</span>
+                  <span><strong>Recruiter Tracking Paused:</strong> Background notifications and recruiter shortlist sync will halt.</span>
+                </div>
+                <div style={{ display: 'flex', alignItems: 'flex-start', gap: '6px' }}>
+                  <span>•</span>
+                  <span><strong>Re-login Requires OTP:</strong> To reconnect, you will need to re-enter your 10-digit mobile number and verify a new OTP.</span>
+                </div>
+              </div>
+            </div>
+
+            {/* Action Buttons */}
+            <div style={{
+              padding: '12px 20px 16px',
+              borderTop: '1px solid #f1f5f9',
+              background: '#f8fafc',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'flex-end',
+              gap: '10px',
+              flexWrap: 'wrap',
+              flexShrink: 0
+            }}>
+              <button
+                type="button"
+                onClick={() => setConfirmDisconnectOpen(false)}
+                disabled={isDisconnectingSession}
+                style={{
+                  padding: '8px 16px',
+                  borderRadius: '8px',
+                  border: '1px solid #cbd5e1',
+                  background: '#ffffff',
+                  color: '#475569',
+                  fontSize: '0.82rem',
+                  fontWeight: 600,
+                  cursor: isDisconnectingSession ? 'not-allowed' : 'pointer',
+                  transition: 'all 0.15s ease'
+                }}
+                onMouseEnter={(e) => { e.currentTarget.style.backgroundColor = '#f1f5f9'; }}
+                onMouseLeave={(e) => { e.currentTarget.style.backgroundColor = '#ffffff'; }}
+              >
+                Keep Session
+              </button>
+
+              <button
+                type="button"
+                onClick={handleConfirmDisconnect}
+                disabled={isDisconnectingSession}
+                style={{
+                  padding: '8px 18px',
+                  borderRadius: '8px',
+                  border: 'none',
+                  background: 'linear-gradient(135deg, #ef4444 0%, #dc2626 100%)',
+                  color: '#ffffff',
+                  fontSize: '0.82rem',
+                  fontWeight: 700,
+                  cursor: isDisconnectingSession ? 'not-allowed' : 'pointer',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '6px',
+                  boxShadow: '0 2px 6px rgba(220, 38, 38, 0.25)',
+                  transition: 'all 0.15s ease'
+                }}
+              >
+                {isDisconnectingSession ? (
+                  <>
+                    <Loader2 size={15} className="spin" />
+                    <span>Disconnecting...</span>
+                  </>
+                ) : (
+                  <>
+                    <LogOut size={14} />
+                    <span>Yes, Disconnect Session</span>
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+        </div>,
+        document.body
+      )}
+
+      {/* Daily Boost Freshness Protection & Reassurance Modal */}
+      {boostLimitModalOpen && createPortal(
+        <div 
+          role="dialog"
+          aria-modal="true"
+          onClick={() => setBoostLimitModalOpen(false)}
+          style={{
+            position: 'fixed',
+            top: 0,
+            left: 0,
+            right: 0,
+            bottom: 0,
+            width: '100vw',
+            height: '100vh',
+            backgroundColor: 'rgba(15, 23, 42, 0.65)',
+            backdropFilter: 'blur(8px)',
+            WebkitBackdropFilter: 'blur(8px)',
+            zIndex: 999999,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '16px',
+            boxSizing: 'border-box',
+            overflowY: 'auto',
+            animation: 'fadeIn 0.18s ease-out',
+          }}
+        >
+          <div 
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              width: '100%',
+              maxWidth: '460px',
+              maxHeight: 'calc(100vh - 32px)',
+              background: '#ffffff',
+              borderRadius: '16px',
+              border: '1px solid #e2e8f0',
+              boxShadow: '0 25px 50px -12px rgba(15, 23, 42, 0.35), 0 0 0 1px rgba(0, 0, 0, 0.05)',
+              overflowY: 'auto',
+              display: 'flex',
+              flexDirection: 'column',
+              margin: 'auto',
+              boxSizing: 'border-box',
+            }}
+          >
+            {/* Header */}
+            <div style={{
+              padding: '16px 20px',
+              borderBottom: '1px solid #f1f5f9',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              background: 'linear-gradient(135deg, #ecfdf5 0%, #f0fdf4 100%)',
+              flexShrink: 0
+            }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                <div style={{
+                  width: '36px',
+                  height: '36px',
+                  borderRadius: '10px',
+                  background: '#d1fae5',
+                  border: '1px solid #a7f3d0',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  color: '#059669',
+                  flexShrink: 0
+                }}>
+                  <Sparkles size={20} />
+                </div>
+                <div>
+                  <h3 style={{ margin: 0, fontSize: '1.02rem', fontWeight: 800, color: '#065f46', letterSpacing: '-0.01em' }}>
+                    Peak Freshness Active 🎉
+                  </h3>
+                  <span style={{ fontSize: '0.72rem', color: '#047857' }}>
+                    Naukri Recruiter Resdex Engine
+                  </span>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setBoostLimitModalOpen(false)}
+                style={{
+                  background: '#ffffff',
+                  border: '1px solid #a7f3d0',
+                  borderRadius: '8px',
+                  padding: '5px',
+                  cursor: 'pointer',
+                  color: '#065f46',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  transition: 'all 0.15s ease'
+                }}
+                onMouseEnter={(e) => { e.currentTarget.style.backgroundColor = '#d1fae5'; }}
+                onMouseLeave={(e) => { e.currentTarget.style.backgroundColor = '#ffffff'; }}
+                title="Close"
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            {/* Body */}
+            <div style={{ padding: '18px 20px', display: 'flex', flexDirection: 'column', gap: '14px' }}>
+              <div style={{
+                background: 'rgba(16, 185, 129, 0.08)',
+                border: '1px solid rgba(16, 185, 129, 0.25)',
+                borderRadius: '10px',
+                padding: '12px 14px',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '6px'
+              }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.85rem', fontWeight: 700, color: '#047857' }}>
+                  <span>🟢</span>
+                  <span>Maximum Daily Freshness Achieved!</span>
+                </div>
+                <p style={{ margin: 0, fontSize: '0.82rem', color: '#334155', lineHeight: 1.55 }}>
+                  Don't worry! Your profile is actively ranked at the top for recruiters today. Both your autonomous agent boost (morning) and your manual boost are fully active.
+                </p>
+              </div>
+
+              {/* Status Points */}
+              <div style={{
+                background: '#f8fafc',
+                border: '1px solid #e2e8f0',
+                borderRadius: '10px',
+                padding: '12px 14px',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '8px',
+                fontSize: '0.80rem',
+                color: '#475569',
+                lineHeight: 1.45
+              }}>
+                <div style={{ display: 'flex', alignItems: 'flex-start', gap: '8px' }}>
+                  <CheckCircle2 size={15} color="#059669" style={{ flexShrink: 0, marginTop: '2px' }} />
+                  <div>
+                    <strong style={{ color: '#1e293b' }}>Top Resdex Search Placement:</strong> Recruiters filtering candidates by <em>"Active Today"</em> see your card on page 1.
+                  </div>
+                </div>
+                <div style={{ display: 'flex', alignItems: 'flex-start', gap: '8px' }}>
+                  <ShieldCheck size={15} color="#2563eb" style={{ flexShrink: 0, marginTop: '2px' }} />
+                  <div>
+                    <strong style={{ color: '#1e293b' }}>Safe Organic Cadence:</strong> Limiting updates to 1 Auto + 1 Manual protects your account against portal rate-limits.
+                  </div>
+                </div>
+                <div style={{ display: 'flex', alignItems: 'flex-start', gap: '8px' }}>
+                  <RotateCcw size={15} color="#d97706" style={{ flexShrink: 0, marginTop: '2px' }} />
+                  <div>
+                    <strong style={{ color: '#1e293b' }}>Daily Reset:</strong> Your boost allowance resets automatically tomorrow morning at 9:00 AM IST.
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Footer */}
+            <div style={{
+              padding: '12px 20px',
+              borderTop: '1px solid #f1f5f9',
+              background: '#f8fafc',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'flex-end',
+              flexShrink: 0
+            }}>
+              <button
+                type="button"
+                onClick={() => setBoostLimitModalOpen(false)}
+                style={{
+                  padding: '9px 20px',
+                  borderRadius: '10px',
+                  border: 'none',
+                  background: 'linear-gradient(135deg, #059669 0%, #047857 100%)',
+                  color: '#ffffff',
+                  fontSize: '0.84rem',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '7px',
+                  boxShadow: '0 2px 7px rgba(5, 150, 105, 0.28)',
+                  transition: 'all 0.15s ease'
+                }}
+                onMouseEnter={(e) => { e.currentTarget.style.boxShadow = '0 4px 12px rgba(5, 150, 105, 0.38)'; }}
+                onMouseLeave={(e) => { e.currentTarget.style.boxShadow = '0 2px 7px rgba(5, 150, 105, 0.28)'; }}
+              >
+                <span>Got it, Keep Me Ranked #1 ✨</span>
+              </button>
+            </div>
+          </div>
+        </div>,
+        document.body
       )}
 
     </div>

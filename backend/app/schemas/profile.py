@@ -24,12 +24,46 @@ class Preferences(BaseModel):
     notice_period_days: int = Field(default=0, description="Notice period in days (0 = Immediate joiner)")
     freshness_days: int = Field(default=1, ge=0, le=30, description="Default freshness filter in days (1 = last 24h, 3 = 3 days, 7 = 7 days, 0 = any)")
     experience_level: str = Field(default="0-1", description="Target experience filter: '0-1' (Fresher), '1-2' (Early Career), '2-4' (Junior/Associate), 'all' (Any)")
-    manual_discovery_limit: int = Field(default=20, ge=5, le=150, description="Max jobs to fetch during manual instant discovery")
+    manual_discovery_limit: int = Field(default=20, ge=5, le=50, description="Max jobs to fetch during manual instant discovery (Safe limit: 5-50 for anti-bot protection)")
     autopilot_enabled: bool = Field(default=False, description="Enable automated daytime office hours runs (9:00 AM – 9:00 PM)")
     autopilot_auto_apply_score: int = Field(default=75, ge=50, le=100, description="Minimum score to auto-apply")
-    autopilot_max_daily_apps: int = Field(default=7, ge=1, description="Max applications per day")
+    autopilot_max_daily_apps: int = Field(default=7, ge=1, le=50, description="Max applications per day (Safe limit: 1-50 for Naukri safety)")
     autopilot_run_hour: int = Field(default=11, ge=0, le=23, description="Hour of day to run during office hours (e.g. 11 = 11:00 AM)")
     autopilot_run_minute: int = Field(default=0, ge=0, le=59, description="Minute of hour to run (e.g. 0)")
+
+    @field_validator("autopilot_max_daily_apps", mode="before")
+    @classmethod
+    def validate_daily_apps(cls, v):
+        if v is None:
+            return 7
+        try:
+            val = int(v)
+            if val > 50:
+                raise ValueError("Daily Application Cap cannot exceed 50 due to Naukri security and account safety rules.")
+            if val < 1:
+                return 1
+            return val
+        except (ValueError, TypeError) as e:
+            if "Daily Application Cap" in str(e):
+                raise
+            return 7
+
+    @field_validator("manual_discovery_limit", mode="before")
+    @classmethod
+    def validate_manual_discovery_limit(cls, v):
+        if v is None:
+            return 20
+        try:
+            val = int(v)
+            if val > 50:
+                raise ValueError("Manual Discover Batch Limit cannot exceed 50 due to security and account safety purpose.")
+            if val < 5:
+                return 5
+            return val
+        except (ValueError, TypeError) as e:
+            if "Manual Discover Batch Limit" in str(e):
+                raise
+            return 20
 
 class TechnicalSkills(BaseModel):
     programming_languages: List[str] = Field(default_factory=list)

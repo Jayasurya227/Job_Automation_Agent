@@ -1346,6 +1346,13 @@ class EasyApplyFiller:
                 "timezone_id": "Asia/Kolkata",
                 "ignore_https_errors": True,
             }
+
+            from app.config import get_playwright_proxy_config
+            proxy_cfg = get_playwright_proxy_config()
+            if proxy_cfg:
+                launch_kwargs["proxy"] = proxy_cfg
+                logger.info(f"Applier routing traffic via proxy: {proxy_cfg.get('server')}")
+
             try:
                 context = p.chromium.launch_persistent_context(**launch_kwargs)
             except Exception:
@@ -1547,10 +1554,11 @@ def run_form_fill_pipeline(
     company_name: str = "NextGen AI Labs",
     thread_id: Optional[str] = None,
     auto_submit: bool = False,
-    headless: bool = True
+    headless: bool = True,
+    user_id: int = 1
 ) -> FormFillResult:
-    """Convenience helper to run EasyApplyFiller."""
-    filler = EasyApplyFiller(headless=headless)
+    """Convenience helper to run EasyApplyFiller with per-user browser locking."""
+    filler = EasyApplyFiller(headless=headless, user_id=user_id)
     return filler.fill_and_stage_application(
         target_url_or_path=target_url_or_path,
         resume_path=resume_path,

@@ -42,6 +42,10 @@ CurrentUserOrQuery = Annotated[User, Depends(get_current_user_from_token_or_head
 
 from app.db import crud
 from app.routers.auth import router as auth_router
+from app.routers.naukri_tracker import router as naukri_tracker_router
+from app.routers.market_intelligence import router as market_intelligence_router
+from app.routers.feedback import router as feedback_router
+from app.routers.admin import router as admin_router
 from app.agent import scorer, outreach, discover_and_ingest, IngestionReport, qa_bank
 from app.agent.workflow import run_application_workflow, resume_application_workflow, WORKFLOW_SESSIONS
 from app.utils.event_bus import event_bus
@@ -217,15 +221,29 @@ def get_snapshot_file(
 # Include Authentication Router (Multi-Tenant Phase 1)
 app.include_router(auth_router)
 
+# Include Naukri Status & Recruiter Actions Tracker Router
+app.include_router(naukri_tracker_router)
+
+# Include Feature 2: Market Demand Intelligence & Skill-Gap Radar Router
+app.include_router(market_intelligence_router)
+
+# Include User Feedback & Portfolio Testimonials Router
+app.include_router(feedback_router)
+
+# Include JAI's Private Beta Admin Gateway & Telemetry Router
+app.include_router(admin_router)
+
 @app.get("/", tags=["Health"])
 @app.get("/api/health", tags=["Health"])
 def health_check():
-    """System health check endpoint."""
+    """System health check endpoint with dynamic database dialect detection."""
+    from app.db.session import engine
+    db_dialect = getattr(getattr(engine, "dialect", None), "name", "db").upper()
     return {
         "status": "online",
         "agent": "Autonomous Job Automation Agent",
         "version": "1.0.0",
-        "database": "SQLite (Connected)"
+        "database": f"{db_dialect} (Connected)"
     }
 
 @app.get("/api/events/stream", tags=["Events"])
@@ -267,10 +285,15 @@ async def stream_events(
 
     # 2. Block un-scoped topics that could leak cross-tenant events
     clean_topic = topic.strip().lower()
-    if clean_topic in ["autopilot", "discovery", "task"]:
+    if clean_topic in ["autopilot", "discovery", "task", "naukri", "system"]:
         return JSONResponse(
             status_code=400,
             content={"detail": f"Please subscribe to your private user-scoped channel: {clean_topic}:{request_user_id}"}
+        )
+    if clean_topic == "all" and request_user_id != 1:
+        return JSONResponse(
+            status_code=403,
+            content={"detail": f"Forbidden: Cannot subscribe to global event stream. Please specify your user-scoped channel (e.g. autopilot:{request_user_id})."}
         )
 
     # 3. User-scoped and Workflow anti-snooping authorization
@@ -279,7 +302,7 @@ async def stream_events(
         channel_type = parts[0].lower()
         channel_target = parts[1].strip()
 
-        if channel_type in ["autopilot", "discovery", "task", "user"]:
+        if channel_type in ["autopilot", "discovery", "task", "user", "naukri"]:
             if channel_target.isdigit():
                 target_uid = int(channel_target)
                 if request_user_id != target_uid:
@@ -287,6 +310,17 @@ async def stream_events(
                         status_code=403,
                         content={"detail": "Forbidden: Cannot subscribe to another user's live stream."}
                     )
+            elif channel_target == "all":
+                if request_user_id != 1:
+                    return JSONResponse(
+                        status_code=403,
+                        content={"detail": f"Forbidden: Cannot subscribe to global {channel_type} channel."}
+                    )
+            else:
+                return JSONResponse(
+                    status_code=400,
+                    content={"detail": f"Invalid channel target '{channel_target}'. Target must be a user_id or 'all'."}
+                )
 
         elif channel_type == "workflow":
             if channel_target.isdigit():
@@ -486,6 +520,8 @@ def list_all_jobs(
             match_score=ev.match_score if ev else None,
             recommendation=ev.recommendation if ev else None,
             status=app_rec.status if app_rec else "Saved",
+            portal_status=app_rec.portal_status if app_rec else None,
+            portal_updated_at=app_rec.portal_updated_at.isoformat() if app_rec and app_rec.portal_updated_at else None,
             tailored_resume_tex_path=app_rec.tailored_resume_tex_path if app_rec else "",
             tailored_resume_pdf_path=app_rec.tailored_resume_pdf_path if app_rec else None,
             applied_at=app_rec.applied_at.isoformat() if app_rec and app_rec.applied_at else None,
@@ -570,6 +606,8 @@ def get_job_detail(job_id: int, db: DbSession, current_user: CurrentUser):
         key_strengths=ev.key_strengths if ev and ev.key_strengths else [],
         summary_reasoning=ev.reasoning if ev else None,
         status=app_rec.status if app_rec else "Saved",
+        portal_status=app_rec.portal_status if app_rec else None,
+        portal_updated_at=app_rec.portal_updated_at.isoformat() if app_rec and app_rec.portal_updated_at else None,
         tailored_resume_tex_path=app_rec.tailored_resume_tex_path if app_rec else "",
         tailored_resume_pdf_path=pdf_path or None,
         cold_email_subject=cold_subj,
@@ -671,6 +709,13 @@ def update_candidate_profile(profile_data: CandidateProfile, current_user: Curre
     from app.core.user_storage import save_user_profile
     from app.agent.scheduler import autopilot_scheduler
     user_id = current_user.id
+
+    # Strict multi-tenant safety guardrail: ceiling of 50 for Naukri safety
+    if profile_data.preferences.autopilot_max_daily_apps > 50:
+        profile_data.preferences.autopilot_max_daily_apps = 50
+    if profile_data.preferences.manual_discovery_limit > 50:
+        profile_data.preferences.manual_discovery_limit = 50
+
     save_user_profile(user_id=user_id, profile=profile_data)
     try:
         autopilot_scheduler.nudge()
@@ -699,8 +744,17 @@ async def upload_candidate_resume(current_user: CurrentUser, file: UploadFile = 
 
     # 1. Save uploaded PDF to user's isolated vault
     save_path = get_user_resume_path(user_id)
+    save_path.parent.mkdir(parents=True, exist_ok=True)
     with open(save_path, "wb") as f:
         f.write(contents)
+
+    # Also keep legacy global updated if user 1 for backward compatibility
+    if user_id == 1:
+        try:
+            with open(DATA_DIR / "uploaded_resume.pdf", "wb") as f:
+                f.write(contents)
+        except Exception:
+            pass
 
     # 2. Extract text from PDF
     text = ""
@@ -732,19 +786,23 @@ def download_uploaded_resume(
     db: DbSession = None,
 ):
     """Downloads candidate's original uploaded master resume from their isolated vault."""
-    from app.core.user_storage import get_user_resume_path, load_user_profile
+    from app.core.user_storage import get_user_resume, get_user_resume_path, load_user_profile, ensure_user_storage, LEGACY_GLOBAL_RESUME
     user = current_user
     if user is None:
         user = get_current_user_from_token_or_header(request=request, token=token, db=db)
     user_id = user.id
-    resume_path = get_user_resume_path(user_id)
-    if not resume_path.exists():
-        raise HTTPException(status_code=404, detail="No uploaded resume found for this candidate.")
+    ensure_user_storage(user_id)
+    resume_path = get_user_resume(user_id)
+    if not resume_path or not resume_path.exists():
+        if user_id == 1 and LEGACY_GLOBAL_RESUME.exists() and LEGACY_GLOBAL_RESUME.stat().st_size > 0:
+            resume_path = LEGACY_GLOBAL_RESUME
+        else:
+            raise HTTPException(status_code=404, detail="No uploaded resume found for this candidate.")
 
     profile = load_user_profile(user_id)
     candidate_name = getattr(profile.personal_info, "name", "Candidate") or "Candidate"
     safe_name = re.sub(r"[^a-zA-Z0-9_-]", "_", candidate_name)
-    download_filename = f"{safe_name}_Master_Resume.pdf"
+    download_filename = f"{safe_name}_Resume.pdf"
 
     return FileResponse(
         path=str(resume_path),
@@ -761,20 +819,22 @@ def download_candidate_resume_pdf(
     token: Optional[str] = Query(None, description="Optional JWT token for direct browser downloads"),
     db: DbSession = None,
 ):
-    """Generates or downloads candidate resume in ATS PDF format scoped strictly to current_user."""
-    from app.core.user_storage import get_user_resume_path, load_user_profile
+    """Downloads candidate's uploaded resume (strictly prioritizing original uploaded PDF)."""
+    from app.core.user_storage import get_user_resume, get_user_resume_path, load_user_profile, ensure_user_storage, LEGACY_GLOBAL_RESUME
     user = current_user
     if user is None:
         user = get_current_user_from_token_or_header(request=request, token=token, db=db)
     user_id = user.id
-    resume_path = get_user_resume_path(user_id)
+    ensure_user_storage(user_id)
+    resume_path = get_user_resume(user_id)
 
     profile = load_user_profile(user_id)
     candidate_name = getattr(profile.personal_info, "name", "Candidate") or "Candidate"
     safe_name = re.sub(r"[^a-zA-Z0-9_-]", "_", candidate_name)
     download_filename = f"{safe_name}_Resume.pdf"
 
-    if resume_path.exists():
+    # 1. Strictly prioritize original uploaded PDF resume
+    if resume_path and resume_path.exists() and resume_path.stat().st_size > 0:
         return FileResponse(
             path=str(resume_path),
             filename=download_filename if not inline else None,
@@ -782,6 +842,15 @@ def download_candidate_resume_pdf(
             content_disposition_type="inline" if inline else "attachment"
         )
 
+    if user_id == 1 and LEGACY_GLOBAL_RESUME.exists() and LEGACY_GLOBAL_RESUME.stat().st_size > 0:
+        return FileResponse(
+            path=str(LEGACY_GLOBAL_RESUME),
+            filename=download_filename if not inline else None,
+            media_type="application/pdf",
+            content_disposition_type="inline" if inline else "attachment"
+        )
+
+    # 2. Only if no uploaded resume ever existed, fall back to compiling one
     try:
         from app.agent.pdf_generator import generate_candidate_master_pdf
         pdf_path = generate_candidate_master_pdf(profile.model_dump(), output_filename=download_filename, user_id=user_id)
@@ -1156,8 +1225,15 @@ async def trigger_profile_boost(current_user: CurrentUser):
     user_id = current_user.id
     logger.info(f"Manual profile boost requested for User {user_id}")
     from app.agent.booster import boost_naukri_profile_live
-    res = await boost_naukri_profile_live(user_id=user_id)
+    res = await boost_naukri_profile_live(user_id=user_id, trigger_source="manual")
     return res
+
+
+@app.get("/api/autopilot/boost-status", tags=["Auto-Pilot"])
+def get_boost_status(current_user: CurrentUser):
+    """Returns today's boost activity under the '1 Auto + 1 Manual Per Day' policy."""
+    from app.agent.booster import get_user_boost_daily_status
+    return get_user_boost_daily_status(current_user.id)
 
 
 # =====================================================================
@@ -1201,6 +1277,9 @@ def get_naukri_session_status(current_user: CurrentUser):
     else:
         message = "No active Naukri session found. Please launch session login."
 
+    from app.agent.booster import get_user_boost_daily_status
+    boost_status = get_user_boost_daily_status(user_id)
+
     return {
         "portal": "naukri",
         "connected": is_connected,
@@ -1212,6 +1291,7 @@ def get_naukri_session_status(current_user: CurrentUser):
         "cookie_count": verified_data.get("cookie_count", 0),
         "message": message,
         "user_id": user_id,
+        "boost_status": boost_status,
     }
 
 

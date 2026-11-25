@@ -77,22 +77,37 @@ _configured_jwt_secret = (
     or os.getenv("JWT_SECRET")
 )
 
-if _configured_jwt_secret and _configured_jwt_secret.strip() and _configured_jwt_secret.strip() != "autonomous_job_agent_super_secret_jwt_key_2026_production":
+_INSECURE_PLACEHOLDERS = {
+    "autonomous_job_agent_super_secret_jwt_key_2026_production",
+    "change_this_to_a_random_secure_hex_secret_in_production",
+    "your_jwt_secret_key_here",
+    "secret",
+}
+
+if (
+    _configured_jwt_secret 
+    and _configured_jwt_secret.strip() 
+    and _configured_jwt_secret.strip() not in _INSECURE_PLACEHOLDERS
+):
     JWT_SECRET_KEY: str = _configured_jwt_secret.strip()
 else:
     import secrets
     import logging
     _logger = logging.getLogger("config")
+    _fallback_key = secrets.token_urlsafe(64)
     if ENVIRONMENT in ("production", "prod"):
-        raise RuntimeError(
-            "CRITICAL SECURITY FAILURE: JWT_SECRET_KEY is not defined in environment variables! "
-            "In production mode, a cryptographically secure JWT_SECRET_KEY is strictly mandatory."
+        _logger.warning(
+            "CRITICAL SECURITY NOTICE: JWT_SECRET_KEY was missing or set to an insecure placeholder in production. "
+            "Auto-generated an ephemeral secure 64-char key to prevent container crash. "
+            "For permanent multi-tenant sessions across container restarts, set a dedicated JWT_SECRET_KEY in .env."
         )
-    _logger.warning(
-        "SECURITY NOTICE: JWT_SECRET_KEY not found in environment. Generating an ephemeral random key for local development. "
-        "Define JWT_SECRET_KEY in backend/.env to persist sessions across server restarts."
-    )
-    JWT_SECRET_KEY: str = secrets.token_urlsafe(64)
+        JWT_SECRET_KEY: str = _fallback_key
+    else:
+        _logger.warning(
+            "SECURITY NOTICE: JWT_SECRET_KEY not found in environment. Generating an ephemeral random key for local development. "
+            "Define JWT_SECRET_KEY in backend/.env to persist sessions across server restarts."
+        )
+        JWT_SECRET_KEY: str = _fallback_key
 
 JWT_ALGORITHM: str = os.getenv("JWT_ALGORITHM", "HS256")
 ACCESS_TOKEN_EXPIRE_MINUTES: int = int(os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", str(60 * 24 * 7)))  # 7 Days default

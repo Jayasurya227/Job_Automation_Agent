@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Dict, Any
 from sqlalchemy.orm import Session
 
-from app.db.models import User, Job, Application, ApplicationAnswer
+from app.db.models import User, Job, Application, ApplicationAnswer, NaukriNotification
 from app.core.user_storage import get_user_base_dir
 
 logger = logging.getLogger("user_cleanup")
@@ -30,12 +30,14 @@ def purge_tenant_data(user_id: int, db: Session, allow_master_purge: bool = Fals
         "jobs_deleted": 0,
         "applications_deleted": 0,
         "qa_items_deleted": 0,
+        "naukri_notifications_deleted": 0,
         "user_deleted": False,
         "vault_directory_removed": False,
     }
 
     try:
         # 1. Clean child records in database
+        notif_count = db.query(NaukriNotification).filter(NaukriNotification.user_id == user_id).delete(synchronize_session=False)
         app_count = db.query(Application).filter(Application.user_id == user_id).delete(synchronize_session=False)
         job_count = db.query(Job).filter(Job.user_id == user_id).delete(synchronize_session=False)
         qa_count = db.query(ApplicationAnswer).filter(ApplicationAnswer.user_id == user_id).delete(synchronize_session=False)
@@ -43,6 +45,7 @@ def purge_tenant_data(user_id: int, db: Session, allow_master_purge: bool = Fals
         
         db.commit()
 
+        stats["naukri_notifications_deleted"] = notif_count
         stats["applications_deleted"] = app_count
         stats["jobs_deleted"] = job_count
         stats["qa_items_deleted"] = qa_count

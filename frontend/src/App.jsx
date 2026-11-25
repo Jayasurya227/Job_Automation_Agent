@@ -6,6 +6,10 @@ import AccountsSettings from './components/AccountsSettings';
 import ApplicationHistory from './components/ApplicationHistory';
 import JobModal from './components/JobModal';
 import QuotaModal from './components/QuotaModal';
+import MarketRadarModal from './components/MarketRadarModal';
+import FeedbackModal from './components/FeedbackModal';
+import AdminPortalModal from './components/AdminPortalModal';
+import NaukriNotificationDrawer from './components/NaukriNotificationDrawer';
 import Toast from './components/Toast';
 import AuthPage from './components/AuthPage';
 import { api, getAuthToken, clearAuthToken } from './api';
@@ -22,7 +26,8 @@ import {
   ChevronDown,
   ExternalLink,
   Clock,
-  History
+  History,
+  TrendingUp
 } from 'lucide-react';
 
 export default function App() {
@@ -65,17 +70,51 @@ export default function App() {
   const [autopilotStatus, setAutopilotStatus] = useState(null);
   const [applyingJobId, setApplyingJobId] = useState(null);
   const [isQuotaModalOpen, setIsQuotaModalOpen] = useState(false);
+  const [isMarketRadarOpen, setIsMarketRadarOpen] = useState(false);
+  const [isFeedbackOpen, setIsFeedbackOpen] = useState(false);
+  const [isAdminModalOpen, setIsAdminModalOpen] = useState(false);
+  const [pendingApprovalsCount, setPendingApprovalsCount] = useState(0);
+  const [isNotificationDrawerOpen, setIsNotificationDrawerOpen] = useState(false);
+  const [naukriNotifications, setNaukriNotifications] = useState([]);
+  const [naukriStats, setNaukriStats] = useState({ total_applies: 0, application_updates: 0, recruiter_actions: 0, unread_count: 0 });
+  const [notificationsLoading, setNotificationsLoading] = useState(false);
+  const [notificationsSyncing, setNotificationsSyncing] = useState(false);
 
-  // Hourly Auto-Discovery State (9:00 AM – 9:00 PM)
-  const [autoDiscoverEnabled, setAutoDiscoverEnabled] = useState(() => {
-    try {
-      const saved = localStorage.getItem('auto_discover_enabled');
-      return saved !== null ? saved === 'true' : true;
-    } catch {
-      return true;
-    }
-  });
+  // Hourly Auto-Discovery State (9:00 AM – 9:00 PM) scoped per user
+  const [autoDiscoverEnabled, setAutoDiscoverEnabled] = useState(true);
   const [countdownSeconds, setCountdownSeconds] = useState(3600);
+
+  // Sync user-scoped auto-discovery settings from localStorage whenever currentUser changes
+  useEffect(() => {
+    if (!currentUser?.id) return;
+    try {
+      const userAutoKey = `auto_discover_enabled_${currentUser.id}`;
+      const saved = localStorage.getItem(userAutoKey);
+      if (saved !== null) {
+        setAutoDiscoverEnabled(saved === 'true');
+      }
+    } catch {}
+  }, [currentUser?.id]);
+
+  // Fetch pending private beta approvals count for JAI / Admin
+  const fetchAdminPendingCount = useCallback(async () => {
+    if (currentUser?.id !== 1 && currentUser?.role !== 'admin') {
+      setPendingApprovalsCount(0);
+      return;
+    }
+    try {
+      const stats = await api.getAdminStats();
+      if (stats && typeof stats.pending_approvals === 'number') {
+        setPendingApprovalsCount(stats.pending_approvals);
+      }
+    } catch {
+      // ignore
+    }
+  }, [currentUser?.id, currentUser?.role]);
+
+  useEffect(() => {
+    fetchAdminPendingCount();
+  }, [fetchAdminPendingCount]);
 
   // Close custom filter dropdown when clicking outside
   useEffect(() => {
@@ -110,6 +149,12 @@ export default function App() {
     setNaukriSession(null);
     setAutopilotStatus(null);
     setIsQuotaModalOpen(false);
+    setIsMarketRadarOpen(false);
+    setIsFeedbackOpen(false);
+    setIsAdminModalOpen(false);
+    setIsNotificationDrawerOpen(false);
+    setNaukriNotifications([]);
+    setNaukriStats({ total_applies: 0, application_updates: 0, recruiter_actions: 0, unread_count: 0 });
     setIsDiscovering(false);
     setCurrentUser(userData);
     notify(`Welcome ${userData.full_name || userData.firstName || 'Candidate'}! Pipeline workspace unlocked.`, 'success');
@@ -126,6 +171,12 @@ export default function App() {
     setNaukriSession(null);
     setAutopilotStatus(null);
     setIsQuotaModalOpen(false);
+    setIsMarketRadarOpen(false);
+    setIsFeedbackOpen(false);
+    setIsAdminModalOpen(false);
+    setIsNotificationDrawerOpen(false);
+    setNaukriNotifications([]);
+    setNaukriStats({ total_applies: 0, application_updates: 0, recruiter_actions: 0, unread_count: 0 });
     setIsDiscovering(false);
     const message = typeof reason === 'string' ? reason : 'Signed out from workspace.';
     notify(message, typeof reason === 'string' ? type : 'info');
@@ -134,13 +185,15 @@ export default function App() {
   // Issue 12: Listen for session expiry from API interceptor and gracefully return to AuthPage
   useEffect(() => {
     const handleAuthExpired = () => {
-      handleLogout('Your session has expired. Please sign in again.', 'warning');
+      if (currentUser) {
+        handleLogout('Your session has expired. Please sign in again.', 'warning');
+      }
     };
     window.addEventListener('auth:expired', handleAuthExpired);
     return () => {
       window.removeEventListener('auth:expired', handleAuthExpired);
     };
-  }, [handleLogout]);
+  }, [currentUser, handleLogout]);
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -155,14 +208,16 @@ export default function App() {
         return;
       }
 
-      // 2. Fetch jobs, metrics, profile, session status & autopilot status using Promise.allSettled
+      // 2. Fetch jobs, metrics, profile, session status, autopilot status, recruiter notifications & stats using Promise.allSettled
       // 100% Naukri-focused architecture (Indeed frozen & disabled)
-      const [jobsRes, metricsRes, profileRes, naukriRes, autopilotRes] = await Promise.allSettled([
+      const [jobsRes, metricsRes, profileRes, naukriRes, autopilotRes, notifRes, statsRes] = await Promise.allSettled([
         api.getJobs(),
         api.getMetrics(),
         api.getProfile(),
         api.getNaukriSessionStatus(),
         api.getAutopilotStatus(),
+        api.getNaukriNotifications(50),
+        api.getNaukriStats(),
       ]);
 
       if (jobsRes.status === 'fulfilled' && jobsRes.value) {
@@ -173,12 +228,24 @@ export default function App() {
       }
       if (profileRes.status === 'fulfilled' && profileRes.value) {
         setProfile(profileRes.value);
+        if (typeof profileRes.value?.preferences?.autopilot_enabled === 'boolean') {
+          setAutoDiscoverEnabled(profileRes.value.preferences.autopilot_enabled);
+        }
       }
       if (naukriRes.status === 'fulfilled' && naukriRes.value) {
         setNaukriSession(naukriRes.value);
       }
       if (autopilotRes.status === 'fulfilled' && autopilotRes.value) {
         setAutopilotStatus(autopilotRes.value);
+      }
+      if (notifRes.status === 'fulfilled' && notifRes.value) {
+        const notifList = Array.isArray(notifRes.value)
+          ? notifRes.value
+          : (notifRes.value.notifications || []);
+        setNaukriNotifications(notifList);
+      }
+      if (statsRes.status === 'fulfilled' && statsRes.value) {
+        setNaukriStats(statsRes.value);
       }
       setBackendStatus('online');
     } catch (err) {
@@ -188,8 +255,79 @@ export default function App() {
     }
   }, []);
 
+  const handleSyncNotifications = useCallback(async () => {
+    try {
+      setNotificationsSyncing(true);
+      // 1. Trigger live status sync from Naukri portal
+      let syncRes = null;
+      try {
+        syncRes = await api.syncNaukriStatus();
+      } catch (syncErr) {
+        console.warn('Live sync returned non-200, fetching local database state:', syncErr);
+      }
+
+      // 2. Refresh notifications & stats from database
+      const [notifData, statsData] = await Promise.all([
+        api.getNaukriNotifications(50).catch(() => []),
+        api.getNaukriStats().catch(() => null)
+      ]);
+
+      if (notifData) {
+        const notifList = Array.isArray(notifData) ? notifData : (notifData.notifications || []);
+        setNaukriNotifications(notifList);
+      }
+      if (statsData) {
+        setNaukriStats(statsData);
+      }
+
+      if (syncRes?.status === 'not_connected') {
+        notify(syncRes.message || 'Naukri account is not connected. Please connect in Settings.', 'warning');
+      } else if (syncRes?.status === 'success') {
+        notify(`Naukri sync completed! ${syncRes.new_notifications || 0} updates found.`, 'success');
+      } else if (syncRes?.status === 'session_expired') {
+        notify(syncRes.message || 'Naukri session expired. Please re-authenticate in Settings.', 'warning');
+      } else {
+        notify('Refreshed Naukri recruiter updates & stats', 'info');
+      }
+    } catch (err) {
+      notify(`Sync notice: ${err.message}`, 'error');
+    } finally {
+      setNotificationsSyncing(false);
+    }
+  }, [notify]);
+
+  const handleOpenNotifications = useCallback(async () => {
+    setIsNotificationDrawerOpen(true);
+    // Mark notifications as read so dynamic bell badge clears immediately
+    if (naukriStats?.unread_count > 0) {
+      try {
+        await api.markNaukriNotificationsRead();
+        setNaukriStats((prev) => ({ ...prev, unread_count: 0 }));
+        setNaukriNotifications((prev) => prev.map((n) => ({ ...n, is_read: true })));
+      } catch (err) {
+        console.error('Failed to mark notifications read:', err);
+      }
+    }
+  }, [naukriStats?.unread_count]);
+
+  const handleSingleNotificationRead = useCallback(async (notificationId) => {
+    try {
+      await api.markNaukriNotificationReadSingle(notificationId);
+    } catch (err) {
+      console.warn('Failed to mark single notification as read:', err);
+    }
+    setNaukriNotifications((prev) =>
+      prev.map((n) => (n.id === notificationId ? { ...n, is_read: true } : n))
+    );
+    setNaukriStats((prev) => ({
+      ...prev,
+      unread_count: Math.max(0, (prev?.unread_count || 1) - 1),
+    }));
+  }, []);
+
   // Sync sessions & timetable status whenever returning to Pipeline tab
   useEffect(() => {
+    if (!currentUser) return;
     if (activeTab === 'pipeline') {
       Promise.allSettled([
         api.getNaukriSessionStatus(),
@@ -199,23 +337,23 @@ export default function App() {
         if (autoRes.status === 'fulfilled' && autoRes.value) setAutopilotStatus(autoRes.value);
       });
     }
-  }, [activeTab]);
+  }, [activeTab, currentUser]);
 
   // Periodic heartbeat tick to update timetable countdown and status
   useEffect(() => {
+    if (!currentUser) return;
     const timer = setInterval(() => {
       api.getAutopilotStatus().then(res => {
         if (res) setAutopilotStatus(res);
       }).catch(() => {});
     }, 20000);
     return () => clearInterval(timer);
-  }, []);
+  }, [currentUser]);
 
-  // Real-Time Server-Sent Events (SSE) Listener for Safety Quota & Agent Events (Bug 23: User-scoped)
+  // Real-Time Server-Sent Events (SSE) Listener for Safety Quota & Agent Events (User-scoped)
   useEffect(() => {
     if (!currentUser?.id) return;
-    const userTopic = `autopilot:${currentUser.id}`;
-    const unsubscribe = api.subscribeToEvents(userTopic, (data, eventType) => {
+    const handleEvent = (data, eventType) => {
       if (eventType === 'quota_reached' || data?.event === 'quota_reached') {
         setIsQuotaModalOpen(true);
         notify('🛡️ Daily application limit reached. Auto-apply paused for today to protect your account.', 'warning');
@@ -225,9 +363,14 @@ export default function App() {
           console.debug('[Discovery Progress]', data.message);
         }
       }
-    });
+    };
+
+    const unsubAutopilot = api.subscribeToEvents(`autopilot:${currentUser.id}`, handleEvent);
+    const unsubDiscovery = api.subscribeToEvents(`discovery:${currentUser.id}`, handleEvent);
+
     return () => {
-      if (unsubscribe) unsubscribe();
+      if (unsubAutopilot) unsubAutopilot();
+      if (unsubDiscovery) unsubDiscovery();
     };
   }, [currentUser, notify]);
 
@@ -241,9 +384,10 @@ export default function App() {
   const handleInstantDiscover = useCallback(async (isAutoTrigger = false) => {
     if (isDiscovering) return;
 
-    // Reset hourly countdown timer timestamp on every run (manual or auto)
+    // Reset hourly countdown timer timestamp on every run (manual or auto) scoped to user
+    const userDiscoverTimeKey = currentUser?.id ? `last_discover_timestamp_${currentUser.id}` : 'last_discover_timestamp';
     try {
-      localStorage.setItem('last_discover_timestamp', Date.now().toString());
+      localStorage.setItem(userDiscoverTimeKey, Date.now().toString());
     } catch {
       // ignore
     }
@@ -325,9 +469,10 @@ export default function App() {
       }
 
       // Inside Office Hours: check elapsed time since last run
+      const userDiscoverTimeKey = `last_discover_timestamp_${currentUser.id}`;
       let lastRun = 0;
       try {
-        lastRun = parseInt(localStorage.getItem('last_discover_timestamp') || '0', 10);
+        lastRun = parseInt(localStorage.getItem(userDiscoverTimeKey) || '0', 10);
       } catch {
         lastRun = 0;
       }
@@ -335,7 +480,7 @@ export default function App() {
       if (!lastRun) {
         lastRun = Date.now();
         try {
-          localStorage.setItem('last_discover_timestamp', lastRun.toString());
+          localStorage.setItem(userDiscoverTimeKey, lastRun.toString());
         } catch {}
       }
 
@@ -346,7 +491,7 @@ export default function App() {
       // Trigger if countdown reached 0, auto-discover is enabled, and not currently running
       if (remaining <= 0 && autoDiscoverEnabled && !isDiscovering) {
         try {
-          localStorage.setItem('last_discover_timestamp', Date.now().toString());
+          localStorage.setItem(userDiscoverTimeKey, Date.now().toString());
         } catch {}
         setCountdownSeconds(3600);
         handleInstantDiscover(true);
@@ -357,6 +502,28 @@ export default function App() {
     const timer = setInterval(tick, 1000);
     return () => clearInterval(timer);
   }, [currentUser, autoDiscoverEnabled, isDiscovering, handleInstantDiscover]);
+
+  // Connect to backend /api/autopilot/toggle for seamless client-server sync
+  const handleToggleAutopilot = useCallback(async () => {
+    const nextVal = !autoDiscoverEnabled;
+    setAutoDiscoverEnabled(nextVal);
+    const userAutoKey = currentUser?.id ? `auto_discover_enabled_${currentUser.id}` : 'auto_discover_enabled';
+    try {
+      localStorage.setItem(userAutoKey, nextVal.toString());
+    } catch {}
+    notify(nextVal ? '⏰ Hourly Auto-Discovery enabled (9:00 AM – 9:00 PM)' : '⏸️ Hourly Auto-Discovery paused', 'info');
+    try {
+      const res = await api.toggleAutopilot();
+      if (res && typeof res.autopilot_enabled === 'boolean') {
+        setAutoDiscoverEnabled(res.autopilot_enabled);
+        try {
+          localStorage.setItem(userAutoKey, res.autopilot_enabled.toString());
+        } catch {}
+      }
+    } catch (err) {
+      console.warn('Backend autopilot toggle sync warning:', err);
+    }
+  }, [autoDiscoverEnabled, currentUser?.id, notify]);
 
   useEffect(() => {
     if (!currentUser) return;
@@ -549,6 +716,27 @@ export default function App() {
         loading={loading}
         user={currentUser}
         onLogout={handleLogout}
+        onOpenNotifications={handleOpenNotifications}
+        onOpenMarketRadar={() => setIsMarketRadarOpen(true)}
+        onOpenFeedback={() => setIsFeedbackOpen(true)}
+        onOpenAdminPortal={() => setIsAdminModalOpen(true)}
+        pendingApprovalsCount={pendingApprovalsCount}
+        onOpenApplicationHistory={() => {
+          setActiveTab('settings');
+          setSettingsTab('history');
+        }}
+        activeSettingsSubTab={activeTab === 'settings' ? settingsTab : null}
+        naukriStats={naukriStats}
+        autopilotProps={{
+          autoDiscoverEnabled,
+          setAutoDiscoverEnabled,
+          countdownSeconds,
+          isOfficeHours,
+          isDiscovering,
+          formatCountdown,
+          notify,
+          onToggle: handleToggleAutopilot
+        }}
       />
 
       {/* Offline Alert Banner */}
@@ -582,7 +770,7 @@ export default function App() {
       <main className="main-content-layout">
         {/* TAB 1: PIPELINE BOARD */}
         {activeTab === 'pipeline' && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+          <div className="tab-pane-container" style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
             {/* 1. Live Naukri Session Warning Banner (Strictly Shown ONLY on Expired or Not Connected) */}
             {(() => {
               if (naukriSession?.connected && !naukriSession?.expired) {
@@ -774,12 +962,7 @@ export default function App() {
                       ? 'state-active'
                       : 'state-standby'
                   }`}
-                  onClick={() => {
-                    const nextVal = !autoDiscoverEnabled;
-                    setAutoDiscoverEnabled(nextVal);
-                    try { localStorage.setItem('auto_discover_enabled', nextVal.toString()); } catch {}
-                    notify(nextVal ? '⏰ Hourly Auto-Discovery enabled (9:00 AM – 9:00 PM)' : '⏸️ Hourly Auto-Discovery paused', 'info');
-                  }}
+                  onClick={handleToggleAutopilot}
                   title={
                     autoDiscoverEnabled
                       ? "Auto-Discovery is active every 1 hour (9 AM - 9 PM). Click to pause."
@@ -804,16 +987,32 @@ export default function App() {
                         'Searching...'
                       ) : !autoDiscoverEnabled ? (
                         'PAUSED'
-                      ) : isOfficeHours ? (
-                        formatCountdown(countdownSeconds)
                       ) : (
-                        `Resumes in ${formatCountdown(countdownSeconds)}`
+                        formatCountdown(countdownSeconds)
                       )}
                     </span>
                     <span className="pill-status-tag">
                       {autoDiscoverEnabled ? (isOfficeHours ? 'ON' : 'SLEEP') : 'OFF'}
                     </span>
                   </div>
+                </button>
+
+                {/* Feature 2: Hiring Trends & In-Demand Skills Quick Launch */}
+                <button
+                  id="trigger-market-radar-btn"
+                  className="btn btn-secondary controls-radar-btn"
+                  onClick={() => setIsMarketRadarOpen(true)}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '6px',
+                    background: 'rgba(236, 253, 245, 0.90)',
+                    borderColor: 'rgba(167, 243, 208, 0.9)'
+                  }}
+                  title="Hiring Trends & In-Demand Skills"
+                >
+                  <TrendingUp size={15} color="#059669" />
+                  <span className="controls-radar-label" style={{ color: '#000000', fontSize: '0.88rem', fontWeight: 650 }}>Hiring Trends</span>
                 </button>
 
                 {/* 1-Click Instant Autonomous Discovery Trigger */}
@@ -866,7 +1065,7 @@ export default function App() {
 
         {/* TAB 2: SETTINGS (PROFILE & NAUKRI ACCOUNTS UNIFIED) */}
         {activeTab === 'settings' && (
-          <div style={{ maxWidth: '900px', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: '20px' }}>
+          <div className="tab-pane-container" style={{ maxWidth: '900px', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: '20px' }}>
             {/* Unified Settings Header & Navigation Toggle */}
             <div className="settings-header-wrapper">
               <div className="settings-title-section">
@@ -874,26 +1073,6 @@ export default function App() {
                   <h1 style={{ fontSize: '1.45rem', fontWeight: 800, color: 'var(--text-main)', letterSpacing: '-0.02em', margin: 0 }}>
                     Settings
                   </h1>
-                  {/* Mobile-only Application History pill button beside Settings */}
-                  <button
-                    type="button"
-                    id="settings-tab-history-mobile-btn"
-                    className="settings-history-mobile-btn"
-                    onClick={() => setSettingsTab('history')}
-                    style={{
-                      background: settingsTab === 'history' ? 'var(--primary)' : 'rgba(255, 255, 255, 0.85)',
-                      color: settingsTab === 'history' ? '#ffffff' : 'var(--text-main)',
-                      border: settingsTab === 'history' ? '1px solid var(--primary)' : '1px solid var(--border-card)',
-                    }}
-                  >
-                    <History 
-                      size={18} 
-                      strokeWidth={2.4}
-                      className="settings-history-mobile-icon"
-                      style={{ color: '#ea580c', stroke: '#ea580c' }}
-                    />
-                    <span>Application History</span>
-                  </button>
                 </div>
                 <p style={{ fontSize: '0.84rem', color: 'var(--text-muted)', margin: '4px 0 0 0' }}>
                   Manage your candidate profile, master resume, and job portal credentials.
@@ -989,6 +1168,44 @@ export default function App() {
           setActiveTab('settings');
           setSettingsTab('profile');
         }}
+      />
+
+      {/* Feature 2: Market Demand Intelligence & Skill-Gap Rejection Radar Modal */}
+      <MarketRadarModal
+        isOpen={isMarketRadarOpen}
+        onClose={() => setIsMarketRadarOpen(false)}
+      />
+
+      {/* User Feedback & Wall of Love Testimonials Modal */}
+      <FeedbackModal
+        isOpen={isFeedbackOpen}
+        onClose={() => setIsFeedbackOpen(false)}
+        user={currentUser}
+        notify={notify}
+      />
+
+      {/* JAI's Private Beta Admin Portal & Approvals Gateway */}
+      {(currentUser?.id === 1 || currentUser?.role === 'admin') && (
+        <AdminPortalModal
+          isOpen={isAdminModalOpen}
+          onClose={() => setIsAdminModalOpen(false)}
+          currentUser={currentUser}
+          notify={notify}
+          onApprovalsChanged={fetchAdminPendingCount}
+        />
+      )}
+
+      {/* Feature 1: Naukri Recruiter Actions & Notifications Drawer */}
+      <NaukriNotificationDrawer
+        isOpen={isNotificationDrawerOpen}
+        onClose={() => setIsNotificationDrawerOpen(false)}
+        stats={naukriStats}
+        notifications={naukriNotifications}
+        loading={notificationsLoading}
+        isSyncing={notificationsSyncing}
+        onSync={handleSyncNotifications}
+        onNavigateToSettings={handleRedirectToPortalSettings}
+        onNotificationRead={handleSingleNotificationRead}
       />
 
       {/* Floating Notifications */}

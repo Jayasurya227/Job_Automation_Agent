@@ -5,7 +5,7 @@ and attaches candidate's verified master PDF resume directly for fast, reliable 
 """
 import logging
 from pathlib import Path
-from typing import Dict, List, Any
+from typing import Dict, List, Any, Optional
 from pydantic import BaseModel, Field
 
 logger = logging.getLogger("tailorer")
@@ -39,14 +39,21 @@ def tailor_resume(
     match_result: JobMatchResult,
     profile_path: str = "profile.json",
     output_dir: str = "output/resumes",
-    template_path: str = "app/templates/resume_template.tex"
+    template_path: str = "app/templates/resume_template.tex",
+    user_id: Optional[int] = None
 ) -> Dict[str, Any]:
     """
-    Directly routes to master uploaded resume PDF (LaTeX tailoring paused per user preference).
+    Directly routes to user's isolated master uploaded resume PDF (LaTeX tailoring paused per user preference).
     Bypasses Gemini LLM call and LaTeX compilation for 10x faster execution and zero token cost.
     """
-    master_pdf = BASE_DIR / "data" / "uploaded_resume.pdf"
-    pdf_path = str(master_pdf) if master_pdf.exists() else None
+    from app.core.user_storage import get_user_resume
+    if user_id is not None:
+        user_res = get_user_resume(user_id)
+        pdf_path = str(user_res) if (user_res and user_res.exists() and user_res.stat().st_size > 0) else None
+    elif (BASE_DIR / "data" / "uploaded_resume.pdf").exists():
+        pdf_path = str(BASE_DIR / "data" / "uploaded_resume.pdf")
+    else:
+        pdf_path = None
 
     logger.info("Using master candidate resume PDF directly (LaTeX tailoring paused).")
     return {
