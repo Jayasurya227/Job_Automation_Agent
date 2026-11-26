@@ -18,7 +18,7 @@ services:
       - HOST=0.0.0.0
       - PORT=8000
       - PYTHONUNBUFFERED=1
-      - DATABASE_URL=sqlite:////app/data/jobs.db
+      - DATABASE_URL=${DATABASE_URL:-sqlite:////app/data/jobs.db}
       - PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
       - JWT_SECRET_KEY=${JWT_SECRET_KEY:-${SECRET_KEY:-}}
       - ENVIRONMENT=${ENVIRONMENT:-production}
