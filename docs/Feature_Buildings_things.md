@@ -104,11 +104,18 @@ The following items are cataloged for future consideration as optional feature e
 - **Value**:
   - If no recruiter reply is detected within a configurable 5–7 day window, automatically drafts and sends a polite, natural follow-up email (or queues it for one-click Human Approval).
 
-### 6. Self-Learning Analytics & Profile Optimization Loop
-- **Concept**: Closed-loop historical feedback analyzer examining past applications, ATS match scores, outreach messages, interview callbacks, and rejections.
-- **Value**:
-  - Identifies which skills, keywords, job titles, and outreach subject lines generate the highest interview callback rates.
-  - Surfaces actionable, zero-hallucination profile and resume optimization recommendations directly on the candidate dashboard without altering factual history.
+### 6. Autonomous Self-Learning ML Model & Dynamic Resume Optimization Engine
+- **Concept**: Closed-loop Reinforcement Learning / Multi-Armed Bandit feedback loop that analyzes historical application outcomes (from the Naukri Recruiter Tracker) to continuously improve future resume presentation and application timing.
+- **Role of the Resume**:
+  - The candidate's master resume is treated as a set of modular building blocks (Projects, Tech Stacks, Bullet Points, Action Verbs).
+  - The model runs systematic A/B experiments across applications to discover which presentation format generates the highest recruiter engagement.
+- **How it Works (The 4-Step Pipeline)**:
+  1. *Telemetry Logging*: Records the exact "DNA" of each application (which project was placed on top, which bullet points were highlighted, submission time of day).
+  2. *Reward Ingestion*: Collects real-time signals from `naukri_tracker.py` (+5 for Resume Downloaded, +10 for Shortlisted, +20 for Interview Invite, -2 for Ignored).
+  3. *Pattern Recognition*: Analyzes statistical correlations (e.g., discovering that highlighting *"FastAPI + Docker"* yields 3x more interview callbacks than generic Python terms, or that Tuesday morning applications receive higher view rates).
+  4. *Autonomous Self-Tuning*: Automatically re-orders winning project blocks and selects high-converting bullet points for future applications.
+- **Safety Guardrail**:
+  - Zero-Hallucination Policy: The ML engine never invents fake skills or false experiences. It strictly optimizes the *ordering, emphasis, and presentation strategy* of the candidate's verified facts.
 
 ---
 *This ledger reflects current production state. All completed milestones have been rigorously tested and verified.*
