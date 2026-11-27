@@ -84,23 +84,63 @@ class MarkReadResponse(BaseModel):
 def resolve_naukri_notification_url(n: NaukriNotification, db: Session) -> str:
     """
     Intelligently determines the direct Naukri destination URL for this notification:
-    1. If a valid external_url is already stored, return it.
+    1. If a valid external_url is already stored, return it directly.
     2. If linked to a Job with job_url, return that job's direct Naukri URL.
-    3. If it's a JOB_INVITE or RECRUITER_EMAILED, point to Naukri notifications center.
-    4. For application updates (RESUME_VIEWED, SHORTLISTED, NOT_SHORTLISTED),
-       point to Naukri My Applications History page.
+    3. Smart Fallback: Match by company_name or job_title in jobs table.
+    4. Mobile-Safe Fallback: Direct public search URL on Naukri preventing mobile profile redirects.
     """
+    import urllib.parse
+
+    # 1. Direct external URL if present and valid
     if n.external_url and n.external_url.strip().startswith("http"):
         return n.external_url.strip()
     
+    # 2. Linked job via job_id
     if n.job_id:
         job = db.query(Job).filter(Job.id == n.job_id).first()
         if job and job.job_url and job.job_url.strip().startswith("http"):
             return job.job_url.strip()
-            
-    if n.notification_type in ("JOB_INVITE", "RECRUITER_EMAILED"):
-        return "https://www.naukri.com/mnjuser/notifications"
-        
+
+    # 3. Smart database lookup: match company_name or job_title in jobs table
+    if n.company_name and n.company_name.strip().lower() not in ("naukri recruiter", "naukri", ""):
+        clean_company = n.company_name.strip()
+        matched = (
+            db.query(Job)
+            .filter(
+                Job.company_name.ilike(f"%{clean_company}%"),
+                Job.job_url.isnot(None),
+                Job.job_url != ""
+            )
+            .first()
+        )
+        if matched and matched.job_url and matched.job_url.strip().startswith("http"):
+            return matched.job_url.strip()
+
+    if n.job_title and n.job_title.strip().lower() not in ("job opportunity", ""):
+        clean_title = n.job_title.strip()
+        matched = (
+            db.query(Job)
+            .filter(
+                Job.job_title.ilike(f"%{clean_title}%"),
+                Job.job_url.isnot(None),
+                Job.job_url != ""
+            )
+            .first()
+        )
+        if matched and matched.job_url and matched.job_url.strip().startswith("http"):
+            return matched.job_url.strip()
+
+    # 4. Mobile-Safe direct search fallback on Naukri (avoids desktop redirect to /mnjuser/profile)
+    if n.company_name and n.company_name.strip().lower() not in ("naukri recruiter", "naukri", ""):
+        clean_co = n.company_name.strip().lower().replace(" ", "-").replace("&", "and").replace("@", "at")
+        encoded_comp = urllib.parse.quote_plus(clean_co)
+        return f"https://www.naukri.com/{encoded_comp}-jobs"
+
+    if n.job_title and n.job_title.strip().lower() not in ("job opportunity", ""):
+        clean_ti = n.job_title.strip().lower().replace(" ", "-").replace("/", "-")
+        encoded_role = urllib.parse.quote_plus(clean_ti)
+        return f"https://www.naukri.com/{encoded_role}-jobs"
+
     return "https://www.naukri.com/myapply/historypage?src=gnbOpportunities"
 
 
