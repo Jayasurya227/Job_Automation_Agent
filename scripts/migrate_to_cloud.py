@@ -56,6 +56,12 @@ for table in tables:
                 # Empty strings on potential timestamps/nulls
                 elif v == "":
                     row[k] = None
+                # Parse string JSON
+                elif k in ("matching_skills", "missing_skills", "key_strengths") and isinstance(v, str):
+                    try:
+                        row[k] = json.loads(v)
+                    except Exception:
+                        row[k] = []
 
         payload_tables[table] = dict_rows
         total_records += len(dict_rows)

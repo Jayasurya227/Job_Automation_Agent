@@ -388,42 +388,61 @@ def migrate_sqlite_data(
         "feedbacks"
     ]
 
+    from datetime import datetime
+    from sqlalchemy.dialects.postgresql import insert as pg_insert
+    from app.db.models import Base
+
     migrated_counts: Dict[str, int] = {}
+    errors: List[str] = []
 
     for table in order:
         rows = payload.tables.get(table, [])
-        if not rows:
+        table_obj = Base.metadata.tables.get(table)
+        if not rows or table_obj is None:
             migrated_counts[table] = 0
             continue
 
-        count = 0
+        cleaned = []
         for r in rows:
-            clean_row = {}
+            c = {}
             for k, v in r.items():
-                if k in ("is_active", "is_approved", "is_used", "is_read", "can_showcase") or k.startswith("is_"):
-                    clean_row[k] = bool(v) if v is not None else None
-                elif isinstance(v, str) and (v.startswith("{") or v.startswith("[")):
-                    try:
-                        clean_row[k] = json.loads(v)
-                    except Exception:
-                        clean_row[k] = v
-                elif v == "":
-                    clean_row[k] = None
+                if k not in table_obj.columns:
+                    continue
+                col = table_obj.columns[k]
+                col_type = str(col.type).upper()
+                if "BOOLEAN" in col_type:
+                    c[k] = bool(v) if v is not None else None
+                elif "DATETIME" in col_type:
+                    if v and isinstance(v, str):
+                        try:
+                            c[k] = datetime.fromisoformat(v)
+                        except Exception:
+                            c[k] = None
+                    else:
+                        c[k] = None
+                elif "JSON" in col_type:
+                    if isinstance(v, str):
+                        try:
+                            c[k] = json.loads(v)
+                        except Exception:
+                            c[k] = []
+                    else:
+                        c[k] = v or []
                 else:
-                    clean_row[k] = v
+                    c[k] = v
+            cleaned.append(c)
 
-            cols = list(clean_row.keys())
-            placeholders = [f":{c}" for c in cols]
-            stmt = text(
-                f"INSERT INTO {table} ({', '.join(cols)}) VALUES ({', '.join(placeholders)}) "
-                f"ON CONFLICT (id) DO NOTHING"
-            )
+        count = 0
+        for item in cleaned:
+            stmt = pg_insert(table_obj).values(item).on_conflict_do_nothing(index_elements=['id'])
             try:
                 with db.begin_nested():
-                    db.execute(stmt, clean_row)
-                count += 1
+                    db.execute(stmt)
+                    count += 1
             except Exception as e:
-                logger.error(f"Migration error for {table} row ID {clean_row.get('id')}: {e}")
+                err_msg = f"{table} row ID {item.get('id')}: {str(e)}"
+                errors.append(err_msg)
+                logger.error(err_msg)
 
         # Synchronize PostgreSQL auto-increment sequences
         try:
@@ -438,5 +457,6 @@ def migrate_sqlite_data(
     return {
         "success": True,
         "message": "Migration completed successfully into PostgreSQL.",
-        "counts": migrated_counts
+        "counts": migrated_counts,
+        "errors": errors[:5]
     }
