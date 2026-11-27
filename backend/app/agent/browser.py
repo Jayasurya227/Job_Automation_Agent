@@ -165,6 +165,9 @@ class BrowserSessionManager:
             # Inject anti-detection stealth script into all existing & future pages
             await context.add_init_script(build_stealth_js())
 
+            # Auto-inject authenticated portal cookies (Naukri/Indeed) from persistent JSON if present
+            await self._inject_saved_cookies(context)
+
             try:
                 yield context
             finally:
@@ -172,6 +175,59 @@ class BrowserSessionManager:
                     await context.close()
                 except Exception as e:
                     logger.debug(f"Context closed with notice: {e}")
+
+    async def _inject_saved_cookies(self, context: BrowserContext) -> None:
+        """
+        Auto-injects saved session cookies from naukri_cookies.json or portal cookies if present.
+        Ensures persistent cloud instances and containers inherit authenticated portal sessions.
+        """
+        data_dir = Path(__file__).resolve().parent.parent.parent / "data"
+        cookie_candidates = [
+            Path(self.session_dir) / "naukri_cookies.json",
+            Path(self.session_dir).parent / "naukri_cookies.json",
+            data_dir / "naukri_cookies.json",
+            data_dir / "users" / "1" / "naukri_cookies.json",
+        ]
+
+        found_cookie_files = [p for p in cookie_candidates if p.exists()]
+        if not found_cookie_files:
+            return
+
+        import json
+        for cookie_file in set(found_cookie_files):
+            try:
+                raw_cookies = json.loads(cookie_file.read_text(encoding="utf-8"))
+                if not isinstance(raw_cookies, list):
+                    continue
+
+                clean_cookies = []
+                for c in raw_cookies:
+                    if not isinstance(c, dict) or "name" not in c or "value" not in c:
+                        continue
+                    d = {
+                        "name": str(c["name"]),
+                        "value": str(c["value"]),
+                        "domain": str(c.get("domain", ".naukri.com")),
+                        "path": str(c.get("path", "/")),
+                    }
+                    if "expires" in c and c["expires"]:
+                        try:
+                            d["expires"] = float(c["expires"])
+                        except (ValueError, TypeError):
+                            pass
+                    if "httpOnly" in c:
+                        d["httpOnly"] = bool(c["httpOnly"])
+                    if "secure" in c:
+                        d["secure"] = bool(c["secure"])
+                    if "sameSite" in c and c["sameSite"] in ["Lax", "Strict", "None"]:
+                        d["sameSite"] = c["sameSite"]
+                    clean_cookies.append(d)
+
+                if clean_cookies:
+                    await context.add_cookies(clean_cookies)
+                    logger.info(f"Successfully auto-injected {len(clean_cookies)} cookies from {cookie_file.name} into browser session.")
+            except Exception as e:
+                logger.debug(f"Could not auto-inject cookies from {cookie_file}: {e}")
 
     @asynccontextmanager
     async def get_page(self, headless: Optional[bool] = None) -> AsyncGenerator[Page, None]:
