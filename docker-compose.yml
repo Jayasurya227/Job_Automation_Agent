@@ -4,6 +4,24 @@
 # ==============================================================================
 
 services:
+  db:
+    image: postgres:16-alpine
+    container_name: job_agent_postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: jobadmin
+      POSTGRES_PASSWORD: jobsecretpassword123
+      POSTGRES_DB: jobs_db
+    volumes:
+      - ./backend/data/postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U jobadmin -d jobs_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    networks:
+      - job_agent_network
+
   backend:
     build:
       context: ./backend
@@ -11,6 +29,9 @@ services:
     image: job-agent-backend:latest
     container_name: job_agent_backend
     restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
     env_file:
       - path: .env
         required: false
@@ -18,13 +39,13 @@ services:
       - HOST=0.0.0.0
       - PORT=8000
       - PYTHONUNBUFFERED=1
-      - DATABASE_URL=${DATABASE_URL:-sqlite:////app/data/jobs.db}
+      - DATABASE_URL=${DATABASE_URL:-postgresql+psycopg2://jobadmin:jobsecretpassword123@db:5432/jobs_db}
       - PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
       - JWT_SECRET_KEY=${JWT_SECRET_KEY:-${SECRET_KEY:-}}
       - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY}
       - ENVIRONMENT=${ENVIRONMENT:-production}
     volumes:
-      # Persistent SQLite database, multi-tenant user storage vaults, and browser cookies
+      # Persistent SQLite / PostgreSQL data, user vaults, and cookies
       - ./backend/data:/app/data
       # Output snapshots, generated tailored resumes, and application proofs
       - ./backend/output:/app/output

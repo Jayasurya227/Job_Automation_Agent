@@ -342,3 +342,96 @@ def delete_user_account(
         "message": f"User '{user_name}' ({user_email}) has been permanently deleted.",
         "user_id": user_id
     }
+
+
+# ---------------------------------------------------------------------------
+# Database Migration Gateway (SQLite -> Cloud PostgreSQL)
+# ---------------------------------------------------------------------------
+class DatabaseMigrationPayload(BaseModel):
+    migration_key: str
+    tables: Dict[str, List[Dict[str, Any]]]
+
+
+@router.post(
+    "/migrate-sqlite",
+    response_model=Dict[str, Any],
+    summary="Migrate SQLite records directly into Cloud PostgreSQL"
+)
+def migrate_sqlite_data(
+    payload: DatabaseMigrationPayload,
+    db: Session = Depends(get_db)
+):
+    """
+    Direct cryptographic data migration gateway.
+    Transfers historical SQLite tables (users, jobs, applications, evaluations)
+    into Cloud PostgreSQL with relational integrity and sequence updates.
+    """
+    import os
+    import json
+    from sqlalchemy import text
+
+    expected_key = os.getenv("JWT_SECRET_KEY", "")
+    if not payload.migration_key or payload.migration_key != expected_key:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access rejected: Invalid migration security key."
+        )
+
+    order = [
+        "users",
+        "jobs",
+        "job_evaluations",
+        "applications",
+        "application_answers",
+        "password_reset_otps",
+        "naukri_notifications",
+        "feedbacks"
+    ]
+
+    migrated_counts: Dict[str, int] = {}
+
+    for table in order:
+        rows = payload.tables.get(table, [])
+        if not rows:
+            migrated_counts[table] = 0
+            continue
+
+        count = 0
+        for r in rows:
+            clean_row = {}
+            for k, v in r.items():
+                if isinstance(v, str) and (v.startswith("{") or v.startswith("[")):
+                    try:
+                        clean_row[k] = json.loads(v)
+                        continue
+                    except Exception:
+                        pass
+                clean_row[k] = v
+
+            cols = list(clean_row.keys())
+            placeholders = [f":{c}" for c in cols]
+            stmt = text(
+                f"INSERT INTO {table} ({', '.join(cols)}) VALUES ({', '.join(placeholders)}) "
+                f"ON CONFLICT (id) DO NOTHING"
+            )
+            try:
+                db.execute(stmt, clean_row)
+                count += 1
+            except Exception as e:
+                logger.error(f"Migration error for {table} row ID {clean_row.get('id')}: {e}")
+
+        # Synchronize PostgreSQL auto-increment sequences
+        try:
+            db.execute(text(f"SELECT setval(pg_get_serial_sequence('{table}', 'id'), COALESCE(max(id), 1)) FROM {table}"))
+        except Exception:
+            pass
+
+        migrated_counts[table] = count
+
+    db.commit()
+    logger.info(f"Database migration completed: {migrated_counts}")
+    return {
+        "success": True,
+        "message": "Migration completed successfully into PostgreSQL.",
+        "counts": migrated_counts
+    }
