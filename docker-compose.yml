@@ -21,12 +21,15 @@ services:
       - DATABASE_URL=${DATABASE_URL:-sqlite:////app/data/jobs.db}
       - PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
       - JWT_SECRET_KEY=${JWT_SECRET_KEY:-${SECRET_KEY:-}}
+      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY}
       - ENVIRONMENT=${ENVIRONMENT:-production}
     volumes:
       # Persistent SQLite database, multi-tenant user storage vaults, and browser cookies
       - ./backend/data:/app/data
       # Output snapshots, generated tailored resumes, and application proofs
       - ./backend/output:/app/output
+      # Mount production environment config directly into app root
+      - ./.env:/app/.env:ro
     ports:
       - "${BACKEND_PORT:-8000}:8000"
     # Chromium Shared Memory allocation: Prevents /dev/shm OOM crashes on heavy SPAs

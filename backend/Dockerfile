@@ -15,11 +15,12 @@ ENV PYTHONUNBUFFERED=1 \
     PORT=8000 \
     HOST=0.0.0.0
 
-# Install runtime system packages (curl for healthchecks, ca-certificates, tzdata)
+# Install runtime system packages (curl for healthchecks, ca-certificates, tzdata, libatomic1 for playwright node driver)
 RUN apt-get update && apt-get install -y --no-install-recommends \
     curl \
     ca-certificates \
     tzdata \
+    libatomic1 \
     && rm -rf /var/lib/apt/lists/*
 
 # Set up dedicated non-root application user and directories
