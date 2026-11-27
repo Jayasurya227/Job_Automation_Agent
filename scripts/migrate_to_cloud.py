@@ -46,6 +46,17 @@ for table in tables:
         cur = conn.cursor()
         rows = cur.execute(f"SELECT * FROM {table}").fetchall()
         dict_rows = [dict(r) for r in rows]
+
+        # Sanitize data types for PostgreSQL compatibility
+        for row in dict_rows:
+            for k, v in list(row.items()):
+                # Booleans: SQLite uses 1/0, PostgreSQL requires True/False
+                if k in ("is_active", "is_approved", "is_used", "is_read", "can_showcase") or k.startswith("is_"):
+                    row[k] = bool(v) if v is not None else None
+                # Empty strings on potential timestamps/nulls
+                elif v == "":
+                    row[k] = None
+
         payload_tables[table] = dict_rows
         total_records += len(dict_rows)
         print(f"  - {table}: {len(dict_rows)} records")

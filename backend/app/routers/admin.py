@@ -400,13 +400,17 @@ def migrate_sqlite_data(
         for r in rows:
             clean_row = {}
             for k, v in r.items():
-                if isinstance(v, str) and (v.startswith("{") or v.startswith("[")):
+                if k in ("is_active", "is_approved", "is_used", "is_read", "can_showcase") or k.startswith("is_"):
+                    clean_row[k] = bool(v) if v is not None else None
+                elif isinstance(v, str) and (v.startswith("{") or v.startswith("[")):
                     try:
                         clean_row[k] = json.loads(v)
-                        continue
                     except Exception:
-                        pass
-                clean_row[k] = v
+                        clean_row[k] = v
+                elif v == "":
+                    clean_row[k] = None
+                else:
+                    clean_row[k] = v
 
             cols = list(clean_row.keys())
             placeholders = [f":{c}" for c in cols]
@@ -415,7 +419,8 @@ def migrate_sqlite_data(
                 f"ON CONFLICT (id) DO NOTHING"
             )
             try:
-                db.execute(stmt, clean_row)
+                with db.begin_nested():
+                    db.execute(stmt, clean_row)
                 count += 1
             except Exception as e:
                 logger.error(f"Migration error for {table} row ID {clean_row.get('id')}: {e}")
