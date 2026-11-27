@@ -3582,6 +3582,7 @@ body {
   justify-content: space-between;
   gap: 16px;
   background: var(--bg-card-solid, #ffffff);
+  flex-shrink: 0;
 }
 
 .job-modal-header-info {
@@ -3647,6 +3648,7 @@ body {
   align-items: center;
   justify-content: flex-end;
   background: rgba(7, 10, 19, 0.05);
+  flex-shrink: 0;
 }
 
 .job-modal-resume-btn {
@@ -3679,17 +3681,30 @@ body {
 
 /* Mobile Optimizations (< 640px) */
 @media (max-width: 640px) {
+  .modal-backdrop {
+    padding: 8px !important;
+    height: 100dvh !important;
+    max-height: 100dvh !important;
+    overflow: hidden !important;
+  }
+
   .job-modal-card {
-    width: 96% !important;
-    max-height: 94vh !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    height: calc(100dvh - 16px) !important;
+    max-height: calc(100dvh - 16px) !important;
     border-radius: 16px !important;
+    display: flex !important;
+    flex-direction: column !important;
+    overflow: hidden !important;
   }
 
   .job-modal-header {
-    padding: 14px 16px !important;
+    padding: 12px 14px !important;
     flex-direction: column !important;
     align-items: stretch !important;
-    gap: 12px !important;
+    gap: 10px !important;
+    flex-shrink: 0 !important;
   }
 
   .job-modal-title {
@@ -3705,10 +3720,12 @@ body {
   .job-modal-header-actions {
     width: 100% !important;
     justify-content: space-between !important;
+    flex-shrink: 0 !important;
   }
 
   .job-modal-tabs-nav {
     padding: 0 8px !important;
+    flex-shrink: 0 !important;
   }
 
   .job-modal-tab-btn {
@@ -3726,7 +3743,12 @@ body {
   }
 
   .job-modal-body {
-    padding: 14px 16px !important;
+    padding: 14px 14px 24px 14px !important;
+    flex: 1 1 auto !important;
+    min-height: 0 !important;
+    overflow-y: auto !important;
+    -webkit-overflow-scrolling: touch !important;
+    overscroll-behavior: contain !important;
   }
 
   .job-modal-skills-grid {
@@ -3740,11 +3762,14 @@ body {
   }
 
   .job-modal-footer {
-    padding: 12px 16px !important;
+    padding: 10px 14px !important;
     display: flex !important;
     flex-direction: row !important;
     justify-content: flex-end !important;
     align-items: center !important;
+    flex-shrink: 0 !important;
+    background: #ffffff !important;
+    border-top: 1px solid var(--border-subtle) !important;
   }
 
   .job-modal-close-btn {

@@ -82,7 +82,8 @@ export default function JobModal({
         right: 0,
         bottom: 0,
         width: '100vw',
-        height: '100vh',
+        height: '100dvh',
+        minHeight: '100vh',
         backgroundColor: 'rgba(20, 45, 25, 0.35)',
         backdropFilter: 'blur(12px)',
         WebkitBackdropFilter: 'blur(12px)',
@@ -228,6 +229,7 @@ export default function JobModal({
           borderBottom: '1px solid var(--border-subtle)',
           background: 'rgba(241, 245, 249, 0.75)',
           padding: '0 20px',
+          flexShrink: 0,
         }}>
           {[
             { id: 'overview', label: 'AI Match Analysis', shortLabel: 'AI Analysis', icon: Sparkles },
@@ -267,7 +269,7 @@ export default function JobModal({
         </div>
 
         {/* Modal Body Content */}
-        <div className="job-modal-body" style={{ padding: '24px', overflowY: 'auto', flex: 1 }}>
+        <div className="job-modal-body" style={{ padding: '24px', overflowY: 'auto', flex: 1, minHeight: 0 }}>
           {loading ? (
             <div style={{ textAlign: 'center', padding: '40px', color: 'var(--text-muted)' }}>
               Loading job details...
@@ -395,7 +397,7 @@ export default function JobModal({
         </div>
 
         {/* Modal Footer */}
-        <div className="job-modal-footer">
+        <div className="job-modal-footer" style={{ flexShrink: 0 }}>
           <button 
             type="button" 
             className="btn btn-secondary btn-sm job-modal-close-btn" 
