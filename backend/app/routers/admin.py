@@ -411,13 +411,15 @@ def migrate_sqlite_data(
                 col = table_obj.columns[k]
                 col_type = str(col.type).upper()
                 if "BOOLEAN" in col_type:
-                    c[k] = bool(v) if v is not None else None
+                    c[k] = bool(v) if v is not None else False
                 elif "DATETIME" in col_type:
                     if v and isinstance(v, str):
                         try:
                             c[k] = datetime.fromisoformat(v)
                         except Exception:
-                            c[k] = None
+                            c[k] = datetime.now()
+                    elif v is None and not col.nullable:
+                        c[k] = c.get("created_at") or datetime.now()
                     else:
                         c[k] = None
                 elif "JSON" in col_type:
@@ -428,6 +430,8 @@ def migrate_sqlite_data(
                             c[k] = []
                     else:
                         c[k] = v or []
+                elif ("VARCHAR" in col_type or "TEXT" in col_type) and v is None and not col.nullable:
+                    c[k] = ""
                 else:
                     c[k] = v
             cleaned.append(c)

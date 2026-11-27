@@ -52,7 +52,7 @@ for table in tables:
             for k, v in list(row.items()):
                 # Booleans: SQLite uses 1/0, PostgreSQL requires True/False
                 if k in ("is_active", "is_approved", "is_used", "is_read", "can_showcase") or k.startswith("is_"):
-                    row[k] = bool(v) if v is not None else None
+                    row[k] = bool(v) if v is not None else False
                 # Empty strings on potential timestamps/nulls
                 elif v == "":
                     row[k] = None
@@ -62,6 +62,11 @@ for table in tables:
                         row[k] = json.loads(v)
                     except Exception:
                         row[k] = []
+                # Fallback non-null values
+                elif k == "approval_requested_at" and v is None:
+                    row[k] = row.get("created_at")
+                elif k == "salary_range" and v is None:
+                    row[k] = ""
 
         payload_tables[table] = dict_rows
         total_records += len(dict_rows)
