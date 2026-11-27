@@ -17,7 +17,7 @@ load_dotenv(BASE_DIR / "backend" / ".env")
 
 DB_PATH = BASE_DIR / "backend" / "data" / "jobs.db"
 CLOUD_URL = os.getenv("CLOUD_API_URL", "http://3.111.29.70/api/admin/migrate-sqlite")
-JWT_SECRET = os.getenv("JWT_SECRET_KEY", "e338fd4fd23a26e106b251bc72476ce838f53aae48a203903264f405f1606abc")
+JWT_SECRET = os.getenv("JWT_SECRET_KEY", "")
 
 if not DB_PATH.exists():
     print(f"Error: SQLite database not found at {DB_PATH}")
