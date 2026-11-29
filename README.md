@@ -19,9 +19,17 @@
 
 *An autonomous, distributed multi-tenant AI robotics platform engineered to completely automate the candidate job-search lifecycle. Features stealth Playwright browser automation for Naukri.com, Anthropic Claude 3.5 Haiku programmatic screening reasoning, closed-loop recruiter action telemetry, daily Resdex Page-1 freshness boosting, real-time market radar skill-gap analytics, isolated per-user storage vaults, and full Docker containerization.*
 
-[Key Metrics](#-key-engineering--impact-metrics) • [System Architecture](#️-system-architecture) • [Core Capabilities](#-core-capabilities--technical-innovations) • [Directory Structure](#-project-directory-structure) • [Quick Start](#-quick-start--deployment) • [Test Suites](#-verification-test-suites)
+[Live Demo](#-live-platform-demo) • [Key Metrics](#-key-engineering--impact-metrics) • [System Architecture](#️-system-architecture) • [Core Capabilities](#-core-capabilities--technical-innovations) • [Directory Structure](#-project-directory-structure) • [Quick Start](#-quick-start--deployment) • [Test Suites](#-verification-test-suites)
 
 </div>
+
+---
+
+## 🎥 Live Platform Demo
+
+https://github.com/user-attachments/assets/f34026b6-7476-42f2-a755-21356f544b2a
+
+> **Interactive Architecture in Action:** Full end-to-end video walkthrough showcasing candidate profile synchronization, Claude 3.5 Haiku ATS match intelligence, autonomous application workflows, live recruiter tracking telemetry, and the real-time Market Radar skill analytics engine.
 
 ---
 
