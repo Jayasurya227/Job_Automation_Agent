@@ -889,14 +889,11 @@ export default function AuthPage({ onLogin }) {
             left: 0,
             right: 0,
             bottom: 0,
-            width: '100vw',
-            height: '100dvh',
-            minHeight: '100vh',
             zIndex: 999999,
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
-            padding: '12px',
+            padding: '16px',
             boxSizing: 'border-box',
             backgroundColor: 'rgba(15, 23, 42, 0.65)',
             backdropFilter: 'blur(8px)',
@@ -909,9 +906,9 @@ export default function AuthPage({ onLogin }) {
             onClick={(e) => e.stopPropagation()}
             style={{
               width: '100%',
-              maxWidth: '500px',
+              maxWidth: '480px',
               height: 'auto',
-              maxHeight: 'calc(100dvh - 24px)',
+              maxHeight: 'calc(100% - 32px)',
               background: '#ffffff',
               border: '1px solid #e2e8f0',
               borderRadius: '18px',
@@ -919,7 +916,6 @@ export default function AuthPage({ onLogin }) {
               overflow: 'hidden',
               display: 'flex',
               flexDirection: 'column',
-              margin: 'auto',
               boxSizing: 'border-box',
             }}
           >
@@ -927,7 +923,7 @@ export default function AuthPage({ onLogin }) {
             <div 
               style={{
                 background: 'linear-gradient(135deg, #eef2ff 0%, #f0fdf4 100%)',
-                padding: '22px 20px 16px',
+                padding: '18px 18px 14px',
                 borderBottom: '1px solid #e2e8f0',
                 position: 'relative',
                 flexShrink: 0
@@ -1033,10 +1029,10 @@ export default function AuthPage({ onLogin }) {
             {/* Modal Body (Scrollable with min-height: 0) */}
             <div 
               style={{ 
-                padding: '16px 20px', 
+                padding: '14px 18px', 
                 display: 'flex', 
                 flexDirection: 'column', 
-                gap: '12px',
+                gap: '10px',
                 overflowY: 'auto',
                 minHeight: 0,
                 flex: '1 1 auto',
@@ -1142,7 +1138,7 @@ export default function AuthPage({ onLogin }) {
             {/* Modal Footer / Action Button (Pinned & Flex Shrink 0) */}
             <div
               style={{
-                padding: '12px 20px 16px',
+                padding: '12px 18px 14px',
                 borderTop: '1px solid #f1f5f9',
                 background: '#ffffff',
                 flexShrink: 0,
