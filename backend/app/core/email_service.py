@@ -23,7 +23,7 @@ logger = logging.getLogger("core.email_service")
 # ---------------------------------------------------------------------------
 JAI_CREATOR_NAME = "JAI - Autonomous Job Agent"
 JAI_PERSONAL_CONTACT_EMAIL = "rayavaramjayasurya@gmail.com"
-DEFAULT_APP_URL = os.getenv("APP_URL", "http://localhost:5173")
+DEFAULT_APP_URL = os.getenv("APP_URL", "https://tinyurl.com/99krek36")
 
 
 def get_smtp_credentials() -> Dict[str, Any]:

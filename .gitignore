@@ -78,6 +78,7 @@ backend/data/*_stash*/
 backend/data/*_backup*/
 
 # Generated Pipeline Output Artifacts (Resumes, Snapshots, TeX files)
+*.mp4
 output/
 backend/output/
 **/output/
