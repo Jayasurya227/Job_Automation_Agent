@@ -890,17 +890,18 @@ export default function AuthPage({ onLogin }) {
             right: 0,
             bottom: 0,
             width: '100vw',
-            height: '100vh',
+            height: '100dvh',
+            minHeight: '100vh',
             zIndex: 999999,
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
-            padding: '16px',
+            padding: '12px',
             boxSizing: 'border-box',
             backgroundColor: 'rgba(15, 23, 42, 0.65)',
             backdropFilter: 'blur(8px)',
             WebkitBackdropFilter: 'blur(8px)',
-            overflowY: 'auto',
+            overflow: 'hidden',
             animation: 'fadeIn 0.18s ease-out',
           }}
         >
@@ -909,12 +910,13 @@ export default function AuthPage({ onLogin }) {
             style={{
               width: '100%',
               maxWidth: '500px',
-              maxHeight: 'calc(100vh - 32px)',
+              height: 'auto',
+              maxHeight: 'calc(100dvh - 24px)',
               background: '#ffffff',
               border: '1px solid #e2e8f0',
               borderRadius: '18px',
               boxShadow: '0 25px 50px -12px rgba(15, 23, 42, 0.25), 0 0 0 1px rgba(0, 0, 0, 0.04)',
-              overflowY: 'auto',
+              overflow: 'hidden',
               display: 'flex',
               flexDirection: 'column',
               margin: 'auto',
@@ -1028,8 +1030,20 @@ export default function AuthPage({ onLogin }) {
               </p>
             </div>
 
-            {/* Modal Body */}
-            <div style={{ padding: '18px 20px', display: 'flex', flexDirection: 'column', gap: '14px' }}>
+            {/* Modal Body (Scrollable with min-height: 0) */}
+            <div 
+              style={{ 
+                padding: '16px 20px', 
+                display: 'flex', 
+                flexDirection: 'column', 
+                gap: '12px',
+                overflowY: 'auto',
+                minHeight: 0,
+                flex: '1 1 auto',
+                WebkitOverflowScrolling: 'touch',
+                overscrollBehavior: 'contain'
+              }}
+            >
               
               {/* Notification Banner Style (Warm Amber) */}
               <div 
@@ -1123,8 +1137,19 @@ export default function AuthPage({ onLogin }) {
                   <strong>What happens next?</strong> Once the admin reviews and approves your account from the Admin Portal, you will receive an invitation email and full instant access to all autonomous job hunting features!
                 </span>
               </div>
+            </div>
 
-              {/* CTA Action Button */}
+            {/* Modal Footer / Action Button (Pinned & Flex Shrink 0) */}
+            <div
+              style={{
+                padding: '12px 20px 16px',
+                borderTop: '1px solid #f1f5f9',
+                background: '#ffffff',
+                flexShrink: 0,
+                borderBottomLeftRadius: '18px',
+                borderBottomRightRadius: '18px'
+              }}
+            >
               <button
                 type="button"
                 onClick={() => {
