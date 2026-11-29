@@ -44,7 +44,10 @@ services:
       - JWT_SECRET_KEY=${JWT_SECRET_KEY:-${SECRET_KEY:-}}
       - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY}
       - ENVIRONMENT=${ENVIRONMENT:-production}
+      - APP_URL=${APP_URL:-https://tinyurl.com/99krek36}
     volumes:
+      # Live app code mount so git pull updates immediately without full rebuild
+      - ./backend/app:/app/app
       # Persistent SQLite / PostgreSQL data, user vaults, and cookies
       - ./backend/data:/app/data
       # Output snapshots, generated tailored resumes, and application proofs
