@@ -6,6 +6,7 @@ Purpose: Autonomous Recruiter Profile Booster for Naukri.com.
          and interview inbound shortlists.
 Standards: Rule 1 (Zero Blind Trust), Rule 2 (Type & Schema Safety), Rule 5 (Production Reliability).
 """
+import json
 import time
 import logging
 import threading
@@ -17,7 +18,13 @@ from playwright.sync_api import sync_playwright
 
 from app.config import DATA_DIR
 from app.agent.browser import DEFAULT_USER_AGENT, sanitize_session_preferences
-from app.agent.stealth import get_stealth_chromium_args
+from app.agent.stealth import (
+    get_stealth_chromium_args,
+    apply_bandwidth_saver_sync,
+    get_user_viewport,
+    get_user_fingerprint,
+    build_stealth_js,
+)
 from app.core.user_storage import get_user_browser_lock
 
 logger = logging.getLogger("agent.booster")
@@ -40,15 +47,65 @@ def get_today_ist_date() -> str:
     return datetime.now(ist_tz).strftime("%Y-%m-%d")
 
 
-def get_user_boost_daily_status(user_id: int = 1) -> Dict[str, Any]:
-    """Returns today's boost activity and remaining allowances for user_id."""
+def _get_boost_history_path(user_id: int) -> Path:
+    from app.core.user_storage import get_user_base_dir
+    return get_user_base_dir(user_id) / "boost_history.json"
+
+
+def _load_daily_boost_record(user_id: int) -> Dict[str, Any]:
+    """
+    Loads today's persistent boost record from disk (users/{uid}/boost_history.json),
+    hydrating in-memory state so daily caps survive container/server restarts.
+    """
     today = get_today_ist_date()
     record = _daily_boost_records[user_id]
+
+    if not record.get("date"):
+        try:
+            history_file = _get_boost_history_path(user_id)
+            if history_file.exists():
+                raw = json.loads(history_file.read_text(encoding="utf-8"))
+                if isinstance(raw, dict) and raw.get("date") == today:
+                    record["date"] = today
+                    record["auto_count"] = int(raw.get("auto_count", 0) or 0)
+                    record["manual_count"] = int(raw.get("manual_count", 0) or 0)
+                    record["last_boost_time"] = raw.get("last_boost_time")
+                    disk_ts = float(raw.get("last_boost_ts", 0.0) or 0.0)
+                    if user_id not in _last_boost_timestamps and disk_ts > 0:
+                        _last_boost_timestamps[user_id] = disk_ts
+        except Exception as load_err:
+            logger.debug(f"Boost history load notice for User {user_id}: {load_err}")
+
     if record.get("date") != today:
         record["date"] = today
         record["auto_count"] = 0
         record["manual_count"] = 0
         record["last_boost_time"] = None
+
+    return record
+
+
+def _save_daily_boost_record(user_id: int, record: Dict[str, Any]) -> None:
+    """Persists today's boost counters and timestamp atomically into the user's storage vault."""
+    try:
+        history_file = _get_boost_history_path(user_id)
+        history_file.parent.mkdir(parents=True, exist_ok=True)
+        payload = {
+            "date": record.get("date") or get_today_ist_date(),
+            "auto_count": int(record.get("auto_count", 0) or 0),
+            "manual_count": int(record.get("manual_count", 0) or 0),
+            "last_boost_time": record.get("last_boost_time"),
+            "last_boost_ts": _last_boost_timestamps.get(user_id, 0.0),
+        }
+        history_file.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    except Exception as save_err:
+        logger.debug(f"Boost history save notice for User {user_id}: {save_err}")
+
+
+def get_user_boost_daily_status(user_id: int = 1) -> Dict[str, Any]:
+    """Returns today's boost activity and remaining allowances for user_id."""
+    today = get_today_ist_date()
+    record = _load_daily_boost_record(user_id)
 
     return {
         "date": today,
@@ -83,12 +140,7 @@ def boost_naukri_profile(
 
     try:
         today = get_today_ist_date()
-        daily_record = _daily_boost_records[user_id]
-        if daily_record.get("date") != today:
-            daily_record["date"] = today
-            daily_record["auto_count"] = 0
-            daily_record["manual_count"] = 0
-            daily_record["last_boost_time"] = None
+        daily_record = _load_daily_boost_record(user_id)
 
         # 1. Enforce 1 Manual Boost Per Day Limit
         if trigger_source == "manual" and not bypass_cooldown:
@@ -134,6 +186,7 @@ def boost_naukri_profile(
         logger.info("🚀 Launching Naukri Profile Booster Engine...")
 
         try:
+            user_fp = get_user_fingerprint(user_id)
             with sync_playwright() as p:
                 context = None
                 launch_args = list(get_stealth_chromium_args())
@@ -143,14 +196,14 @@ def boost_naukri_profile(
                             "user_data_dir": str(session_dir),
                             "headless": True,
                             "args": launch_args,
-                            "user_agent": DEFAULT_USER_AGENT,
-                            "viewport": {"width": 1280, "height": 850},
+                            "user_agent": user_fp["user_agent"],
+                            "viewport": get_user_viewport(user_id),
                             "locale": "en-US",
                             "timezone_id": "Asia/Kolkata",
                         }
 
                         from app.config import get_playwright_proxy_config
-                        proxy_cfg = get_playwright_proxy_config()
+                        proxy_cfg = get_playwright_proxy_config(user_id=user_id)
                         if proxy_cfg:
                             kwargs["proxy"] = proxy_cfg
                             logger.info(f"Booster routing traffic via proxy: {proxy_cfg.get('server')}")
@@ -168,6 +221,8 @@ def boost_naukri_profile(
                         "message": "Failed to launch browser engine (neither Chrome nor Chromium could be started)."
                     }
 
+                context.add_init_script(build_stealth_js(user_fp))
+                apply_bandwidth_saver_sync(context)
                 page = context.pages[0] if context.pages else context.new_page()
 
                 logger.info("Warming authenticated session via Naukri Homepage...")
@@ -202,6 +257,7 @@ def boost_naukri_profile(
                     daily_record["auto_count"] += 1
                 else:
                     daily_record["manual_count"] += 1
+                _save_daily_boost_record(user_id, daily_record)
 
                 snap_path = None
                 if screenshot_dir:

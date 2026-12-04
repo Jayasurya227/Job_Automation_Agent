@@ -11,15 +11,15 @@
 [![Vite](https://img.shields.io/badge/Vite-6+-646CFF.svg?logo=vite&logoColor=white)](https://vitejs.dev/)
 [![Docker](https://img.shields.io/badge/Docker-Containerized-2496ED.svg?logo=docker&logoColor=white)](https://www.docker.com/)
 [![Nginx](https://img.shields.io/badge/Nginx-Reverse_Proxy-009639.svg?logo=nginx&logoColor=white)](https://nginx.org/)
-[![Playwright](https://img.shields.io/badge/Playwright-Stealth_Automation-2EAD33.svg?logo=playwright&logoColor=white)](https://playwright.dev/)
-[![Anthropic Claude](https://img.shields.io/badge/Anthropic_Claude-3.5_Haiku-D97706.svg?logo=anthropic&logoColor=white)](https://www.anthropic.com/)
-[![Dual-Engine DB](https://img.shields.io/badge/Database-SQLite_(WAL)_|_PostgreSQL-003B57.svg?logo=sqlite&logoColor=white)](https://sqlite.org/)
-[![Proxy Ready](https://img.shields.io/badge/Proxy-Indian_Residential_Ready-orange.svg)](https://brightdata.com/)
+[![Playwright](https://img.shields.io/badge/Playwright-Custom_Stealth-2EAD33.svg?logo=playwright&logoColor=white)](https://playwright.dev/)
+[![Anthropic Claude](https://img.shields.io/badge/Anthropic_Claude-Haiku_5.5-D97706.svg?logo=anthropic&logoColor=white)](https://www.anthropic.com/)
+[![Dual-Engine DB](https://img.shields.io/badge/Database-PostgreSQL_16_|_SQLite_(WAL)-003B57.svg?logo=postgresql&logoColor=white)](https://www.postgresql.org/)
+[![Proxy Ready](https://img.shields.io/badge/Proxy-Per--User_Indian_Sticky_IP-orange.svg)](https://iproyal.com/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
-*An autonomous, distributed multi-tenant AI robotics platform engineered to completely automate the candidate job-search lifecycle. Features stealth Playwright browser automation for Naukri.com, Anthropic Claude 3.5 Haiku programmatic screening reasoning, closed-loop recruiter action telemetry, daily Resdex Page-1 freshness boosting, real-time market radar skill-gap analytics, isolated per-user storage vaults, and full Docker containerization.*
+*An autonomous, distributed multi-tenant AI robotics platform engineered to automate the candidate job-search lifecycle. Features a custom zero-dependency Playwright stealth engine for Naukri.com (and JobSpy support for Indeed), Anthropic Claude (`claude-haiku-5-5`) programmatic screening reasoning, closed-loop recruiter action telemetry, persistent daily Resdex freshness boosting, real-time market radar skill-gap analytics, 4-level Indian metro sticky proxy routing with smart bandwidth saving, isolated per-user storage vaults, and full Docker containerization.*
 
-[Live Demo](#-live-platform-demo) • [Key Metrics](#-key-engineering--impact-metrics) • [System Architecture](#️-system-architecture) • [Core Capabilities](#-core-capabilities--technical-innovations) • [Directory Structure](#-project-directory-structure) • [Quick Start](#-quick-start--deployment) • [Test Suites](#-verification-test-suites)
+[Live Demo](#-live-platform-demo) • [Key Capabilities](#-key-engineering--architecture-highlights) • [System Architecture](#️-system-architecture) • [Core Modules](#-core-capabilities--technical-innovations) • [Directory Structure](#-project-directory-structure) • [Quick Start](#-quick-start--deployment) • [Test Suites](#-verification-test-suites)
 
 </div>
 
@@ -29,7 +29,7 @@
 
 https://github.com/user-attachments/assets/f34026b6-7476-42f2-a755-21356f544b2a
 
-> **Interactive Architecture in Action:** Full end-to-end video walkthrough showcasing candidate profile synchronization, Claude 3.5 Haiku ATS match intelligence, autonomous application workflows, live recruiter tracking telemetry, and the real-time Market Radar skill analytics engine.
+> **Interactive Architecture in Action:** Full end-to-end video walkthrough showcasing candidate profile synchronization, Claude ATS match intelligence, autonomous application workflows, live recruiter tracking telemetry, and the real-time Market Radar skill analytics engine.
 
 ---
 
@@ -37,29 +37,30 @@ https://github.com/user-attachments/assets/f34026b6-7476-42f2-a755-21356f544b2a
 
 ### ⚠️ The Broken Reality of Modern Tech Hiring
 Job searching in modern tech is severely inefficient for candidates:
-1. **The ATS Black Hole:** Over 90% of resumes sent through standard portals disappear without human review due to rigid keyword filters.
-2. **The "Freshness" Penalty:** On major recruiting portals like **Naukri.com**, recruiters sort candidate databases (Resdex) by *"Updated Recently"*. Resumes older than 48 hours are pushed to Page 20+, making them practically invisible.
-3. **Application Fatigue:** Manually scouring job boards, tailoring resumes, answering repetitive screening questionnaires, and applying takes 3–5 hours daily—leading to burnout and inconsistent application velocity.
-4. **Zero Transparency:** Candidates submit applications into a void, with no visibility into whether recruiters viewed their profile, downloaded their resume, or shortlisted them.
+1. **The ATS Black Hole:** Resumes sent blindly without ATS skill alignment or screening accuracy often get filtered out before human review.
+2. **The "Freshness" Penalty:** On major recruiting portals like **Naukri.com**, recruiters sort candidate databases (Resdex) by *"Updated Recently"*. Profiles not refreshed regularly drop rapidly in recruiter search rankings.
+3. **Application Fatigue:** Manually scouring job boards, tailoring resumes, answering repetitive screening questionnaires, and applying takes hours daily.
+4. **Zero Transparency:** Candidates submit applications without closed-loop visibility into whether recruiters viewed their profile, downloaded their resume, or shortlisted them.
 
 ### 🚀 The Autonomous Solution
-The **Autonomous Job Automation Agent** serves as a 24/7 autonomous digital proxy. Operating inside realistic office hours (**9:00 AM – 9:00 PM IST**), it continuously surfaces high-fit listings, evaluates ATS compatibility via **Claude 3.5 Haiku**, solves dynamic screening drawers using the candidate's factual memory, applies autonomously using stealth Playwright automation, re-uploads master resumes daily to preserve Page-1 freshness, and streams live recruiter interactions back to an interactive dashboard.
+The **Autonomous Job Automation Agent** operates as a multi-tenant autonomous career proxy. Inside realistic Indian office hours (**9:00 AM – 9:00 PM IST**, 1-hour work + 30-minute rest cadence with randomized multi-user staggering), it discovers fresh listings, evaluates ATS compatibility via **Anthropic Claude (`claude-haiku-5-5`)**, solves dynamic screening drawers using the candidate's factual memory, applies autonomously using custom stealth Playwright automation, refreshes master resumes (`1 auto + 1 manual/day`) to preserve Resdex freshness, and streams live recruiter telemetry back to a responsive dashboard.
 
 ---
 
-## 📊 Key Engineering & Impact Metrics
+## 📊 Key Engineering & Architecture Highlights
 
 <div align="center">
 
-| Metric | Achievement | Engineering Implementation |
+| Capability | Configuration / Scope | Engineering Implementation |
 | :--- | :---: | :--- |
-| **Outbound Velocity** | **10x Faster** | Autonomous 1-Click apply reducing 4 hours/day manual searching to 0 min |
-| **Inbound Visibility** | **+300% Views** | Automated daily master resume re-upload resets Naukri Resdex to *"Updated Today"* |
-| **Application Quality** | **≥ 70% ATS Fit** | Pre-filters expired listings and rejects mismatches using Claude 3.5 Haiku |
-| **Anti-Bot Resistance** | **0% Account Bans** | Chromium stealth flags, 15ms–45ms human typing jitter, randomized organic delays |
-| **Cloud Geo-Stealth** | **100% Resident IP** | Seamless Indian residential proxy integration for international cloud deployments (AWS Sydney) |
-| **Tenant Isolation** | **0% Cross-Leak** | Row-Level Security, JWT authorization, and isolated filesystem vaults (`data/users/{uid}/`) |
-| **Build & Streaming** | **1.9s Build / <50ms SSE** | Vite 6 tree-shaking and zero-buffering Server-Sent Events (SSE) telemetry |
+| **Autonomous 1-Click Apply** | **Default 7/day (1–50 cap)** | Strict daily quotas, expired-job pre-filtering, and tri-engine chatbot Q&A solver |
+| **Inbound Resdex Boost** | **1 Auto + 1 Manual / day** | Persistent `boost_history.json` caps survive Docker/server restarts; re-uploads master PDF |
+| **ATS Fit Gateways** | **≥ 70% Reserve / ≥ 75% Auto** | `READY_MATCH_THRESHOLD=70` archive pool and `AUTO_APPLY_MATCH_THRESHOLD=75` auto-apply gate |
+| **Custom Stealth Engine** | **Zero external stealth pkg** | Cubic Bézier cursor curves, `12–35ms` / `35–110ms` typing jitter, WebGL/Chrome DOM masking |
+| **Multi-User Isolation** | **Per-User Vaults + Locks** | JWT + bcrypt auth, row-level `user_id` DB filtering, `data/users/{uid}/` + mutex locks |
+| **Per-User Device Mask** | **5 GPU/UA + 5 Viewports** | Deterministic per-user Windows GPU/UA profiles (`RTX 3070/4060`, `Intel Iris/UHD`, `AMD Radeon`) & desktop viewports (`1280x800`–`1920x1080`) |
+| **Cloud Geo-Stealth** | **4-Level Metro Sticky IP** | Auto-detects client Indian city (VPN-safe), maps states/towns to Indian metros (`IPRoyal` / `DataImpulse` / `Generic`), and blocks heavy assets (`image`/`media`/`font`/ads) |
+| **Concurrency & Scheduling** | **Configurable `[1–4]` Workers** | `MAX_CONCURRENT_WORKERS` (default `2`), `NaukriRateLimiter` (`3.5s` + jitter), and `1–3m` randomized multi-user slot staggering |
 
 </div>
 
@@ -67,12 +68,12 @@ The **Autonomous Job Automation Agent** serves as a 24/7 autonomous digital prox
 
 ## 🏗️ System Architecture
 
-The platform follows a decoupled, event-driven microservices architecture built for high concurrency, zero-theft tenant isolation, and minimal cloud resource footprint:
+The platform follows a decoupled, event-driven architecture built for multi-tenant isolation, residential proxy efficiency, and stable cloud deployment (e.g. AWS EC2 `ap-south-1` `t3.medium` with Docker Compose):
 
 ```mermaid
 flowchart TD
     subgraph Client ["Client Presentation Layer (Desktop / Mobile)"]
-        Browser["User Browser (React 18/19 SPA)"]
+        Browser["User Browser (React + Vite SPA)"]
         Drawer["Naukri Recruiter Drawer"]
         Radar["Market Radar & Skill-Gap Analytics"]
         AdminUI["Executive Admin Portal"]
@@ -80,48 +81,52 @@ flowchart TD
 
     subgraph Gateway ["Reverse Proxy & Web Server (Nginx :5173 / :80)"]
         Nginx["Nginx Alpine Container"]
-        Static["Vite Production Assets Cache"]
-        ProxyAPI["/api/ Reverse Proxy"]
+        Static["Vite Production Assets"]
+        ProxyAPI["/api/ Proxy (X-Real-IP / X-Forwarded-For)"]
         ProxySSE["/api/events/stream (Zero-Buffering SSE)"]
     end
 
     subgraph Backend ["Application Core (FastAPI :8000)"]
         FastAPI["FastAPI Async Engine"]
         JWTAuth["JWT & bcrypt Security Guard"]
+        GeoDetect["Client IP Geo-Detector (proxy_geo.py)"]
         TenantGuard["Row-Level Tenant Isolation Filter"]
         EventBus["Multi-Tenant Real-time SSE EventBus"]
-        TaskQueue["MultiTenantTaskQueue (Concurrent asyncio.Lock)"]
-        Scheduler["Office Hours Auto-Pilot (9 AM - 9 PM IST)"]
+        TaskQueue["MultiTenantTaskQueue (MAX_CONCURRENT_WORKERS & RateLimiter)"]
+        Scheduler["Staggered Office-Hours Auto-Pilot (9 AM - 9 PM IST)"]
     end
 
     subgraph AI ["Cognitive AI Brain (Anthropic Claude)"]
-        Claude["Claude 3.5 Haiku API Engine"]
+        Claude["Claude Haiku 5.5 API Engine"]
         Scorer["ATS Fit & Relevance Evaluator"]
         QABank["Dynamic Screening Question Solver"]
     end
 
     subgraph Engine ["Automation & Intelligence Engines"]
-        Crawler["Stealth Naukri Multi-Page Crawler"]
+        Crawler["Stealth Playwright Crawler + JobSpy"]
         Applier["1-Click Apply & Fresher Skip Engine"]
-        Booster["Resdex Daily Profile Freshness Booster"]
+        Booster["Persistent Resdex Profile Booster"]
         Tracker["Closed-Loop Recruiter Action Tracker"]
         Market["Market Demand & Skill-Gap Analyzer"]
     end
 
-    subgraph Network ["Network & Anti-Bot Layer"]
-        ProxyRouter["Intelligent Network Proxy Router"]
-        IndianProxy["Indian Residential Proxy (Optional)"]
-        DirectNet["Direct Outbound Traffic"]
+    subgraph Network ["Stealth, Bandwidth & Proxy Layer"]
+        Stealth["Custom Stealth + Per-User GPU/Viewport Mask"]
+        BwSaver["Bandwidth Saver (Blocks Image/Media/Font/Ads)"]
+        ProxyRouter["Per-User Sticky Proxy Router (config.py)"]
+        IndianProxy["Indian Metro Residential Proxy (IPRoyal / DataImpulse)"]
+        DirectNet["Direct Outbound (Local Dev)"]
     end
 
     subgraph StorageVaults ["Tenant Storage & Persistence Layer"]
         subgraph UserVaults ["Per-User Vaults (/app/data/users/{uid}/)"]
-            Profile["profile.json"]
+            Profile["profile.json & boost_history.json"]
+            GeoCache["proxy_geo.json (Detected Indian Metro)"]
             Resume["uploaded_resume.pdf"]
-            Cookies["browser_session/ (Naukri Cookies)"]
+            Cookies["browser_session/ & indeed_session/"]
             Snapshots["output/snapshots/ (Visual Proof)"]
         end
-        DB[("Dual-Engine DB (SQLite WAL / PostgreSQL)")]
+        DB[("Dual-Engine DB (PostgreSQL 16 / SQLite WAL)")]
     end
 
     Browser <-->|HTTP / SSE| Nginx
@@ -129,15 +134,17 @@ flowchart TD
     Nginx --> ProxyAPI --> FastAPI
     Nginx --> ProxySSE --> EventBus
 
-    FastAPI --> JWTAuth --> TenantGuard --> TaskQueue
+    FastAPI --> JWTAuth --> GeoDetect
+    JWTAuth --> TenantGuard --> TaskQueue
     TaskQueue --> Scheduler
     Scheduler --> Engine
 
     Engine <--> AI
-    Engine --> ProxyRouter
-    ProxyRouter --> IndianProxy --> Naukri["Naukri.com Portal"]
+    Engine --> Stealth --> BwSaver --> ProxyRouter
+    ProxyRouter -->|u{uid}_YYYYMMDD| IndianProxy --> Naukri["Naukri.com / Indeed"]
     ProxyRouter --> DirectNet --> Naukri
 
+    GeoDetect --> GeoCache
     Engine <--> UserVaults
     TenantGuard <--> DB
 ```
@@ -148,34 +155,41 @@ flowchart TD
 
 ### 1. 🔄 Closed-Loop Recruiter Action Tracker (`naukri_tracker.py`)
 Standard bots apply to jobs and forget. This engine introduces a complete feedback loop:
-- Periodically queries Naukri recruiter activity feeds via authenticated Chromium sessions.
+- Periodically queries Naukri recruiter activity feeds via authenticated per-user Chromium sessions (`BrowserSessionManager`).
 - Ingests events: **Resume Downloaded**, **Profile Viewed**, **Contact Viewed**, **Shortlisted**, **Not Shortlisted**, and **Direct Recruiter Invitations**.
-- Dispatches unread badge counts to the frontend notification bell, pairing each alert with a direct deep link (`Tap to view on Naukri`) to enable immediate follow-up.
+- Dispatches unread badge counts to the frontend notification bell, pairing each alert with a direct deep link (`Tap to view on Naukri`).
 
-### 2. ⚡ Daily Resdex Recruiter Profile Booster (`booster.py`)
-- Naukri's enterprise recruiter search portal (Resdex) prioritizes active job seekers sorted by *"Updated Today"*.
-- Every morning at the start of business hours, the agent silently re-uploads the candidate's master PDF resume to Naukri without altering their data.
-- This resets the profile's activity timestamp, guaranteeing top search placement and driving **organic inbound recruiter messages** without applying.
+### 2. ⚡ Persistent Daily Resdex Profile Booster (`booster.py`)
+- Naukri's recruiter search portal (Resdex) prioritizes active candidates sorted by *"Updated Today"*.
+- Re-uploads the candidate's master PDF resume under full stealth script protection (`build_stealth_js`) and enforces a **1 Auto + 1 Manual Per Day** limit + 5-minute anti-spam cooldown.
+- Persists daily counters and timestamps to `data/users/{uid}/boost_history.json` so limits survive Docker container restarts without duplicate uploads.
 
 ### 3. 📊 Real-Time Market Radar & Skill-Gap Analytics (`market_intelligence.py`)
-- Analyzes unstructured text across hundreds of live scraped job postings.
-- Calculates technology distribution frequencies across major frameworks, languages, and cloud tools.
-- Compares real-time market demand against the candidate's active profile, generating interactive SVG donut charts and actionable alerts (e.g., *"76% of target Python jobs require Docker & Redis. Consider adding them to your resume"*).
+- Analyzes unstructured text across live scraped job postings to compute skill frequency across frameworks, languages, and cloud tools.
+- Compares live market demand against the candidate's active profile, rendering SVG donut charts and actionable skill-gap alerts.
 
 ### 4. 🤖 Tri-Engine Screening Chatbot Solver (`qa_bank.py` & `applier.py`)
-Solves complex interactive application drawers and modal questionnaires:
-- **Layer 1 (Deterministic Memory):** Immediate recall of candidate parameters (Notice Period, Current CTC, Expected CTC, Preferred Location, Verified Total Experience).
-- **Layer 2 (Adaptive Fresher Skip):** Intelligently detects fresher status (<1 year exp) and selects "Not Disclosed / Negotiable", clicks "Skip", or injects safe numeric fallbacks (`0`) to prevent submission stalls.
-- **Layer 3 (LLM Reasoning Bridge):** Invokes **Anthropic Claude 3.5 Haiku** for dynamic technical MCQs, situational prompts, and custom recruiter questions grounded strictly in the candidate's verified profile.
+Solves multi-step application drawers and recruiter modal questionnaires:
+- **Layer 1 (Deterministic Memory):** Instant recall of candidate parameters (Notice Period, Current/Expected CTC, Preferred Location, Total Experience).
+- **Layer 2 (Adaptive Fresher Skip):** Detects fresher status and selects *"Not Disclosed / Negotiable"*, clicks *"Skip"*, or supplies safe numeric fallbacks (`0`).
+- **Layer 3 (LLM Reasoning Bridge):** Invokes **Anthropic Claude (`claude-haiku-5-5`)** for custom technical MCQs and situational prompts grounded strictly in the candidate's verified profile.
 
-### 5. 🛡️ Enterprise Multi-Tenancy & Cryptographic Security
-- **Physical Vault Isolation (`data/users/{user_id}/`):** Resumes, parsed JSON profiles, persistent Chromium cookies, and visual application proof screenshots are compartmentalized in per-user directory vaults.
-- **Master User Protection Shield:** Administrative cleanup routines in `user_cleanup.py` enforce deletion blocks on Master User ID: 1 (`Rayavaram Jayasurya`) to protect system integrity.
-- **Private Beta Approval Gate:** Multi-user registration includes an administrative approval workflow (`User.is_approved == True`). Unapproved users are prevented from executing background scheduler cycles.
+### 5. 🛡️ Enterprise Multi-Tenancy, Scheduling & Cryptographic Security
+- **Physical Vault Isolation (`data/users/{user_id}/`):** Resumes, parsed JSON profiles, boost history, proxy geo cache, persistent Chromium cookies, and diagnostic error snapshots are partitioned per user with `threading.Lock` / `asyncio.Lock` browser singleton guards (`get_user_browser_lock`).
+- **Randomized Staggered Scheduler (`scheduler.py` & `task_queue.py`):** Operates inside `9:00 AM – 9:00 PM IST` (`1-Hour Work + 30-Min Rest` slots). When multiple tenants are active, `compute_stagger_schedule` shuffles user order and staggers starts across random `1–3 minute` intervals (up to a `30m` window) while re-checking office hours and opt-out toggles before dispatch. `MAX_CONCURRENT_WORKERS` is configurable (`1–4`, default `2`) alongside `NaukriRateLimiter` (`3.5s` + `0.5–2.5s` random jitter).
+- **Master User Protection Shield (`user_cleanup.py`):** Administrative cleanup routines block deletion of Master User ID `1` (`Rayavaram Jayasurya`) unless `allow_master_purge=True` is explicitly passed.
+- **Private Beta Approval Gate (`admin.py` & `email_service.py`):** New registrations require admin approval (`User.is_approved == True`) and receive deep-linked HTML approval notifications configured via `APP_URL`.
 
-### 6. 🌐 Stealth Headless Automation & Indian Residential Proxy
-- Playwright Chromium context launched with anti-detection flags (`--disable-blink-features=AutomationControlled`), mock plugins, randomized viewports, and human-like typing jitter (15ms–45ms).
-- Built-in routing for **Indian Residential Proxies** (`INDIAN_PROXY_URL`) ensures traffic originating from overseas cloud providers (e.g., AWS Sydney, GCP Europe) bypasses Akamai bot detection and Cloudflare geo-restrictions.
+### 6. 🌐 Custom Stealth Engine, Bandwidth Saver & 4-Level Indian Sticky Proxy (`stealth.py`, `proxy_geo.py`, `config.py`)
+- **Custom Zero-Dependency Stealth (`stealth.py`):** Instead of fragile third-party `playwright-stealth`, injects `build_stealth_js(fp)` (`navigator.webdriver = undefined`, WebGL vendor/renderer spoofing, Chrome runtime/plugins, subtle canvas noise, notification permission alignment), `--disable-blink-features=AutomationControlled`, Cubic Bézier curved mouse trajectories (`generate_bezier_trajectory`), and human typing jitter (`12–35ms` chatbot / `35–110ms` forms).
+- **Per-User Deterministic Device Masking & Viewports:** Assigns each `user_id` a consistent Windows Chrome profile (`NVIDIA RTX 3070`, `Intel Iris Xe`, `NVIDIA RTX 4060`, `AMD Radeon`, `Intel UHD 630` with Chrome-accurate `4`/`8` GB `deviceMemory`) and a safe desktop viewport (`1280x800` to `1920x1080`) uniformly across auth, scrape, apply, boost, and tracker modules.
+- **Smart Bandwidth Saver:** Headless contexts (`browser.py`, `scraper.py`, `applier.py`, `booster.py`) abort `image`, `media`, `font`, and analytics/ad trackers (`google-analytics`, `doubleclick`, `googletagmanager`, `facebook`, `hotjar`, `clarity`) via `apply_bandwidth_saver_sync/async` — cutting proxy GB usage by ~50–70% while keeping HTML/CSS/JS/XHR intact and leaving OTP login (`headless_auth.py`) unobstructed.
+- **4-Level Indian Metro Sticky Proxy (`proxy_geo.py` & `config.py`):**
+  1. Auto-detected real Indian client metro from login/Naukri-connect `X-Real-IP` / `X-Forwarded-For` headers (background non-blocking lookup; strictly ignores non-Indian VPNs & private IPs).
+  2. Candidate `PersonalInfo.location` (maps Indian towns/villages/states to nearest metro hubs: `hyderabad`, `bangalore`, `chennai`, `mumbai`, `pune`, `delhi`).
+  3. Candidate `Preferences.preferred_locations`.
+  4. Deterministic metro fallback per `user_id` (e.g. for `Remote`-only profiles).
+  Supports **IPRoyal**, **DataImpulse**, and **Generic** credentials with daily per-user sticky sessions (`u{user_id}_{YYYYMMDD}`), plus authenticated `get_proxy_url(user_id=...)` wiring into JobSpy (`scrape_jobs`).
 
 ---
 
@@ -183,12 +197,12 @@ Solves complex interactive application drawers and modal questionnaires:
 
 | Technical Domain | Competencies & Architectural Patterns Implemented |
 | :--- | :--- |
-| **Distributed Systems & Concurrency** | Non-blocking `asyncio.Lock()` tenant locks, asynchronous worker task queues, concurrent multi-user execution without CPU deadlocks. |
-| **Autonomous AI Engineering** | Anthropic Claude 3.5 Haiku API orchestration, structured JSON output validation, ATS scoring pipelines, prompt token optimization. |
-| **Web Scraping & Reverse Engineering** | Playwright Chromium automation, Akamai bot mitigation, cookie persistence, DOM mutation handling, residential proxy routing. |
-| **Full-Stack Application Development** | FastAPI REST endpoints, Pydantic v2 data validation, SQLAlchemy 2.0 ORM (dialect-agnostic SQLite WAL / PostgreSQL). |
-| **Frontend Architecture** | React 18/19, Vite 6, Tailwind CSS, Glassmorphic design tokens, SVG data visualizations, Server-Sent Events (SSE) telemetry. |
-| **DevOps & Cloud Packaging** | Multi-stage Dockerfiles, Docker Compose orchestration, Nginx reverse proxy with SSE zero-buffering, non-root Linux system user (`appuser:1001`). |
+| **Distributed Systems & Concurrency** | Per-user `threading.Lock` / `asyncio.Lock` browser guards, randomized staggered scheduling, configurable worker pools (`MAX_CONCURRENT_WORKERS`), anti-bot rate limiting. |
+| **Autonomous AI Engineering** | Anthropic Claude (`claude-haiku-5-5`) orchestration, structured JSON validation, weighted ATS scoring (`70%` reserve / `75%` auto-apply), Q&A memory caching. |
+| **Browser Automation & Geo-Stealth** | Custom Playwright stealth engine, deterministic multi-tenant GPU/UA & viewport masking, Cubic Bézier motion, Playwright network route filtering, sticky Indian residential proxy rotation. |
+| **Full-Stack Application Development** | FastAPI REST APIs, Pydantic v2 validation, SQLAlchemy 2.0 ORM (`PostgreSQL 16` & `SQLite WAL`), JWT + bcrypt auth, non-blocking Geo-IP client detection. |
+| **Frontend Architecture** | React + Vite 6, Tailwind CSS, SVG skill-gap donut visualizations, mobile-responsive Kanban & table views, real-time SSE telemetry. |
+| **DevOps & Cloud Packaging** | Docker Compose stack (`db` PostgreSQL 16 + `backend` Playwright + `frontend` Nginx Alpine with zero-buffering SSE, `shm_size: 2gb`, non-root user). |
 
 ---
 
@@ -196,109 +210,132 @@ Solves complex interactive application drawers and modal questionnaires:
 
 ```text
 Job_Automation_Agent/
-├── docker-compose.yml           # Multi-container orchestration (Backend + Nginx Frontend)
-├── Dockerfile.backend           # Backend container (Python 3.12, Playwright, Chromium, non-root)
-├── Dockerfile.frontend          # Frontend container (Node 20 Vite build + Nginx Alpine)
-├── start.sh                     # 1-command startup script (Linux / macOS / Cloud VM)
-├── start.bat                    # 1-command startup script (Windows)
-├── .env.docker.example          # Environment variables template for Docker deployment
-├── MULTI_USER_DOCKER_ROADMAP.md # Detailed SaaS transition & verification roadmap ledger
+├── docker-compose.yml                # Multi-container stack (PostgreSQL 16 + FastAPI Backend + Nginx Frontend)
+├── docker-compose.override.yml.example # Optional local Docker Compose overrides
+├── Dockerfile.backend                # Root backend image definition
+├── Dockerfile.frontend               # Root frontend image definition
+├── .env.example                      # Local environment variables template
+├── .env.docker.example               # Production Docker environment template
+├── start.sh                          # 1-command startup script (Linux / macOS / Cloud VM)
+├── start.bat                         # 1-command startup script (Windows)
+├── start_agent.bat                   # Local bare-metal startup script (Windows)
+├── pyrightconfig.json                # Python type-checking configuration
+├── INDIAN_PROXY_INTEGRATION_ROADMAP.md # Indian residential proxy integration blueprint
+├── MULTI_USER_DOCKER_ROADMAP.md      # SaaS multi-tenant & Docker verification ledger
+├── scripts/
+│   └── migrate_to_cloud.py           # Cloud database & vault migration helper
 ├── backend/
+│   ├── Dockerfile                    # Production backend container (Python 3.12, Playwright Chromium)
+│   ├── docker-entrypoint.sh          # Container startup & DB initialization script
+│   ├── main.py                       # FastAPI server entry point, routers & REST endpoints
+│   ├── login_session.py              # Interactive login helper & portal session validator
+│   ├── port_bridge.py                # Local network port bridge helper
+│   ├── requirements.txt              # Pinned Python dependencies (FastAPI, Playwright, JobSpy, Anthropic)
+│   ├── .env.example                  # Backend environment template
 │   ├── app/
-│   │   ├── agent/               # Autonomous agent, intelligence & scheduling modules
-│   │   │   ├── applier.py       # Playwright 1-Click apply, chatbot drawer & fresher skip
-│   │   │   ├── booster.py       # Daily Resdex recruiter profile booster
-│   │   │   ├── browser.py       # Per-user persistent Chromium browser context launcher
-│   │   │   ├── headless_auth.py # Per-user headless mobile OTP authenticator for Naukri
-│   │   │   ├── ingestion.py     # Deduplication, classification, and triage pipeline
-│   │   │   ├── llm.py           # Anthropic Claude client wrapper & JSON parser
+│   │   ├── agent/                    # Autonomous agent, stealth & scheduling modules
+│   │   │   ├── applier.py            # Playwright 1-Click apply, chatbot drawer & fresher skip
+│   │   │   ├── booster.py            # Persistent daily Resdex recruiter profile booster
+│   │   │   ├── browser.py            # Per-user persistent Chromium context manager
+│   │   │   ├── headless_auth.py      # Per-user headless mobile OTP authenticator (Naukri & Indeed)
+│   │   │   ├── ingestion.py          # Deduplication, scoring classification & 1-click apply loop
+│   │   │   ├── llm.py                # Anthropic Claude client wrapper & JSON parser
+│   │   │   ├── mailer.py             # Automated outreach email dispatch
 │   │   │   ├── market_intelligence.py # Market radar & skill-gap analytics engine
-│   │   │   ├── naukri_tracker.py# Closed-loop recruiter action polling & tracking
-│   │   │   ├── qa_bank.py       # Screening questionnaire solver & candidate fact memory
-│   │   │   ├── query_expander.py# Semantic search term generator
-│   │   │   ├── resume_parser.py # AI resume extractor and parser
-│   │   │   ├── scheduler.py     # Autonomous auto-pilot timetable scheduler (9AM-9PM IST)
-│   │   │   ├── scorer.py        # Claude ATS evaluation and weighted scoring
-│   │   │   ├── scraper.py       # Stealth Naukri crawler with multi-page pagination
-│   │   │   ├── stealth.py       # Anti-detection flags & human mouse/typing simulation
-│   │   │   ├── task_queue.py    # MultiTenantTaskQueue with per-user locks & concurrency
-│   │   │   └── workflow.py      # Application state machine and review gates
-│   │   ├── core/                # Core infrastructure, security & storage utilities
-│   │   │   ├── email_service.py # Professional executive email notifications
-│   │   │   ├── security.py      # JWT token generation, verification & bcrypt hashing
-│   │   │   ├── user_cleanup.py  # Surgical tenant purge with Master User Deletion Shield
-│   │   │   └── user_storage.py  # Per-user vault path resolver & zero-theft isolation
-│   │   ├── db/                  # Multi-tenant models, session & CRUD operations
-│   │   │   ├── crud.py          # Tenant-scoped job records, daily quotas & transactions
-│   │   │   ├── models.py        # Declarative SQLAlchemy models with user_id foreign keys
-│   │   │   └── session.py       # Thread-safe dual-engine session maker (SQLite WAL / Postgres)
-│   │   ├── routers/             # API routing controllers
-│   │   │   ├── admin.py         # Master admin portal & user approval endpoints
-│   │   │   ├── auth.py          # /api/auth/register, /api/auth/login, /api/auth/me
-│   │   │   ├── feedback.py      # User feedback and Wall of Love ratings
+│   │   │   ├── naukri_tracker.py     # Closed-loop recruiter action polling & tracking
+│   │   │   ├── outreach.py           # Recruiter outreach generation & workflows
+│   │   │   ├── pdf_generator.py      # ATS-formatted tailored PDF resume builder
+│   │   │   ├── qa_bank.py            # Screening questionnaire solver & candidate fact memory
+│   │   │   ├── query_expander.py     # Semantic search term expander
+│   │   │   ├── resume_parser.py      # AI resume extractor and parser
+│   │   │   ├── scheduler.py          # Staggered office-hours Auto-Pilot scheduler (9AM-9PM IST)
+│   │   │   ├── scorer.py             # Claude ATS evaluation and weighted scoring
+│   │   │   ├── scraper.py            # Stealth Naukri Playwright crawler & JobSpy Indeed aggregator
+│   │   │   ├── stealth.py            # Custom stealth JS, device/viewport masks, bandwidth saver & Bézier motion
+│   │   │   ├── task_queue.py         # MultiTenantTaskQueue with configurable workers & rate limiter
+│   │   │   └── workflow.py           # LangGraph application workflow state machine
+│   │   ├── core/                     # Core infrastructure, security, geo & storage utilities
+│   │   │   ├── email_service.py      # Executive HTML email notifications (approval & alerts)
+│   │   │   ├── proxy_geo.py          # 4-level Indian metro proxy resolver & client IP auto-detector
+│   │   │   ├── security.py           # JWT token generation, verification & bcrypt hashing
+│   │   │   ├── user_cleanup.py       # Surgical tenant purge with Master User Deletion Shield
+│   │   │   └── user_storage.py       # Per-user vault path resolver & browser mutex locks
+│   │   ├── db/                       # Multi-tenant models, session, seed & CRUD operations
+│   │   │   ├── crud.py               # Tenant-scoped job records, daily quotas & transactions
+│   │   │   ├── migrate_multitenant.py # Multi-tenant schema migration utility
+│   │   │   ├── models.py             # Declarative SQLAlchemy models with user_id foreign keys
+│   │   │   ├── seed_master_user.py   # Master tenant initialization helper
+│   │   │   └── session.py            # Thread-safe dual-engine session maker (Postgres / SQLite WAL)
+│   │   ├── routers/                  # API routing controllers
+│   │   │   ├── admin.py              # Master admin portal & user approval endpoints
+│   │   │   ├── auth.py               # /api/auth/register, /api/auth/login (with geo hook), /api/auth/me
+│   │   │   ├── feedback.py           # User feedback and Wall of Love ratings
 │   │   │   ├── market_intelligence.py # Market radar distribution & skill-gap endpoints
-│   │   │   └── naukri_tracker.py# Recruiter action notifications & unread counter
-│   │   ├── schemas/             # Pydantic v2 data validation schemas
-│   │   │   ├── api.py           # API payload schemas
-│   │   │   ├── auth.py          # Authentication payload schemas
-│   │   │   ├── match.py         # Match evaluation schemas
-│   │   │   ├── outreach.py      # Outreach schemas
-│   │   │   └── profile.py       # Profile schemas
-│   │   ├── utils/               # Shared utilities & SSE EventBus
-│   │   │   ├── event_bus.py     # Multi-tenant real-time event streaming bus
-│   │   │   └── rate_limiter.py  # API rate-limiting utilities
-│   │   └── config.py            # Environment configurations, quotas & JWT settings
+│   │   │   └── naukri_tracker.py     # Recruiter action notifications & unread counter
+│   │   ├── schemas/                  # Pydantic v2 validation schemas
+│   │   │   ├── api.py
+│   │   │   ├── auth.py
+│   │   │   ├── match.py
+│   │   │   ├── outreach.py
+│   │   │   └── profile.py
+│   │   ├── utils/                    # Shared utilities & SSE EventBus
+│   │   │   ├── event_bus.py          # Multi-tenant real-time event streaming bus
+│   │   │   └── rate_limiter.py       # API rate-limiting utilities
+│   │   └── config.py                 # Env configs, proxy URL/sticky session builder & JWT settings
 │   ├── data/
-│   │   ├── jobs.db              # Multi-tenant SQLite database (WAL mode, foreign keys)
-│   │   └── users/               # Per-user isolated storage vaults
-│   │       └── {user_id}/       # Specific tenant vault (profile, resume, session, snapshots)
-│   ├── main.py                  # FastAPI server entry point, routers & REST endpoints
-│   ├── requirements.txt         # Pinned Python production dependencies (FastAPI, Playwright, etc.)
-│   ├── test_naukri_tracker_e2e.py # Recruiter tracker automated verification suite
-│   ├── test_feature2_e2e.py     # Market radar & skill-gap verification suite
-│   ├── test_private_beta_e2e.py # Private beta approval security verification suite
-│   ├── test_phase1.py           # Multi-Tenant Schema & JWT Authentication
-│   ├── test_phase2_step1-4.py   # Storage Vaults & Session Isolation
-│   ├── test_phase3_step1-3.py   # Concurrent Task Queue & SSE Guard
-│   └── test_phase5_step3.py     # Concurrent Execution & Tenant Purge
+│   │   ├── jobs.db                   # Multi-tenant SQLite database (local dev)
+│   │   └── users/                    # Per-user isolated storage vaults
+│   │       └── {user_id}/            # profile.json, uploaded_resume.pdf, boost_history.json, proxy_geo.json, browser_session/
+│   ├── test_feature2_e2e.py          # Market radar & skill-gap E2E test suite
+│   ├── test_naukri_tracker_e2e.py    # Recruiter tracker E2E verification suite
+│   ├── test_private_beta_e2e.py      # Private beta approval security E2E suite
+│   └── tests/                        # Unit, integration, stealth & multi-phase test suites
+│       ├── test_stealth.py           # Stealth DOM, bandwidth saver, viewports, booster persistence, staggering & proxy geo (15 tests)
+│       ├── test_browser.py           # Persistent Chromium session & stealth overrides (5 checks)
+│       ├── test_phase1.py            # Multi-Tenant Schema & JWT Authentication
+│       ├── test_phase2_step1-4.py    # Storage Vaults, Session Isolation & OTP Flow
+│       ├── test_phase3_step1-3.py    # Concurrent Task Queue & SSE Guard
+│       ├── test_phase4_step1-3.py    # Dockerfiles, Nginx & Docker Compose Validation
+│       ├── test_phase5_step1-3.py    # Concurrent Execution & Tenant Purge
+│       └── test_production_certification.py # Production readiness checks
 ├── frontend/
-│   ├── nginx.conf               # Production Nginx reverse proxy, static cache & SSE config
+│   ├── Dockerfile                    # Production Node 20 Vite build + Nginx Alpine container
+│   ├── nginx.conf                    # Reverse proxy, X-Real-IP/X-Forwarded-For headers & zero-buffering SSE
 │   ├── src/
-│   │   ├── components/          # React UI component library
-│   │   │   ├── AccountsSettings.jsx       # Portal credentials and daily quota controls
-│   │   │   ├── AdminPortalModal.jsx       # Administrative control center & beta approvals
-│   │   │   ├── ApplicationHistory.jsx     # Application archive & telemetry history
-│   │   │   ├── ApplicationModal.jsx       # Interactive application review modal
-│   │   │   ├── AuthModal.jsx              # Multi-user Sign Up / Sign In dialog
-│   │   │   ├── AuthPage.jsx               # Portal login and OTP verification screen
-│   │   │   ├── DiscoveryModal.jsx         # Multi-page manual discovery trigger dialog
-│   │   │   ├── DonutChart.jsx             # Visual SVG donut chart for skill-gap distribution
-│   │   │   ├── FeedbackModal.jsx          # User review submission & Wall of Love
-│   │   │   ├── JobModal.jsx               # Detailed job inspection & ATS scorecard
-│   │   │   ├── KanbanBoard.jsx            # Interactive status board with responsive cards
-│   │   │   ├── MarketRadarModal.jsx       # Live market trends & candidate skill-gap radar
-│   │   │   ├── Navbar.jsx                 # Tenant avatar, health indicators, notification bell
+│   │   ├── components/               # React UI component library
+│   │   │   ├── AccountsSettings.jsx  # Portal credentials and daily quota controls
+│   │   │   ├── AdminPortalModal.jsx  # Administrative control center & beta approvals
+│   │   │   ├── ApplicationHistory.jsx # Application archive & telemetry history
+│   │   │   ├── ApplicationModal.jsx  # Interactive application review modal
+│   │   │   ├── AuthPage.jsx          # Multi-user Sign Up, Sign In & onboarding screen
+│   │   │   ├── DiscoveryModal.jsx    # Multi-page manual discovery trigger dialog
+│   │   │   ├── DonutChart.jsx        # Visual SVG donut chart for skill-gap distribution
+│   │   │   ├── FeedbackModal.jsx     # User review submission & Wall of Love
+│   │   │   ├── JobModal.jsx          # Detailed job inspection & ATS scorecard
+│   │   │   ├── KanbanBoard.jsx       # Interactive status board with responsive cards
+│   │   │   ├── MarketRadarModal.jsx  # Live market trends & candidate skill-gap radar
+│   │   │   ├── Navbar.jsx            # Tenant avatar, health indicators, notification bell
 │   │   │   ├── NaukriNotificationDrawer.jsx # Recruiter action alerts drawer
-│   │   │   ├── ProfileEditor.jsx          # Per-user profile editor & master resume manager
-│   │   │   ├── QuotaModal.jsx             # Daily quota warning & custom limit editor
-│   │   │   ├── StatsBar.jsx               # Live analytics and KPI performance counters
-│   │   │   ├── TableView.jsx              # Data grid alternative view
-│   │   │   └── Toast.jsx                  # Notification toast alerts
+│   │   │   ├── ProfileEditor.jsx     # Per-user profile editor & master resume manager
+│   │   │   ├── QuotaModal.jsx        # Daily quota warning & custom limit editor
+│   │   │   ├── StatsBar.jsx          # Live analytics and KPI performance counters
+│   │   │   ├── TableView.jsx         # Data grid alternative view
+│   │   │   └── Toast.jsx             # Notification toast alerts
 │   │   ├── context/
-│   │   │   └── AuthContext.jsx            # React Auth provider managing JWT tokens & tenant state
+│   │   │   └── AuthContext.jsx       # React Auth provider managing JWT tokens & tenant state
 │   │   ├── utils/
-│   │   │   └── jobClassification.js       # 1-Click vs External Company link classification
-│   │   ├── api.js                         # Central API client with Bearer auth & SSE telemetry
-│   │   ├── App.jsx                        # Application shell, modals, and tab routing
-│   │   ├── App.css                        # Layout stylings
-│   │   ├── index.css                      # Glassmorphic tokens, themes, and mobile media queries
-│   │   └── main.jsx                       # React DOM entry point
-│   ├── package.json                       # Frontend dependencies
-│   └── vite.config.js                     # Vite dev server configuration
-├── docs/                                  # Complete architecture blueprints, standards & roadmaps
-├── .gitignore                             # Enterprise gitignore preventing secret/cookie leakage
-├── LICENSE                                # MIT License
-└── README.md                              # System documentation
+│   │   │   └── jobClassification.js  # 1-Click vs External Company link classification
+│   │   ├── api.js                    # Central API client with Bearer auth & SSE telemetry
+│   │   ├── App.jsx                   # Application shell, modals, and tab routing
+│   │   ├── App.css                   # Layout stylings
+│   │   ├── index.css                 # Glassmorphic tokens, themes, and mobile media queries
+│   │   └── main.jsx                  # React DOM entry point
+│   ├── package.json                  # Frontend dependencies
+│   └── vite.config.js                # Vite dev server configuration
+├── docs/                             # Architecture blueprints, standards & roadmaps
+├── .gitignore                        # Enterprise gitignore preventing secret/cookie leakage
+├── LICENSE                           # MIT License
+└── README.md                         # System documentation
 ```
 
 ---
@@ -322,13 +359,23 @@ Ensure [Docker](https://www.docker.com/) and [Docker Compose](https://docs.docke
    Open `.env` and set your credentials:
    ```ini
    ANTHROPIC_API_KEY="sk-ant-your-actual-anthropic-key"
-   JWT_SECRET="your_secure_random_jwt_secret_key"
+   CLAUDE_MODEL="claude-haiku-5-5"
+   JWT_SECRET_KEY="your_64_char_random_hex_secret_key"
+   APP_URL="http://localhost:5173"
 
-   # Optional: Required when deploying on overseas cloud servers (e.g. AWS Sydney, GCP)
-   INDIAN_PROXY_URL="http://username:password@in.smartproxy.com:10000"
+   # Worker concurrency (clamped safely to [1, 4], default 2 for 4 GB RAM VMs)
+   MAX_CONCURRENT_WORKERS=2
 
-   # Optional: Leave unset for default SQLite (WAL mode), or provide PostgreSQL URL:
-   # DATABASE_URL="postgresql://user:pass@localhost:5432/jobs_db"
+   # Optional: Indian Residential Proxy (Recommended on AWS/GCP/Docker cloud servers)
+   RESIDENTIAL_PROXY_SERVER="http://geo.iproyal.com:12321"
+   RESIDENTIAL_PROXY_USERNAME="your_proxy_username"
+   RESIDENTIAL_PROXY_PASSWORD="your_proxy_password"
+   RESIDENTIAL_PROXY_PROVIDER="iproyal"          # iproyal | dataimpulse | generic
+   RESIDENTIAL_PROXY_CITY_TARGETING="true"       # true | false
+
+   # Docker Compose automatically provides PostgreSQL 16 via DATABASE_URL;
+   # for bare-metal local dev, leave unset for SQLite WAL or provide PostgreSQL URL:
+   # DATABASE_URL="postgresql+psycopg2://user:pass@localhost:5432/jobs_db"
    ```
 
 3. **Start the Platform**:
@@ -347,7 +394,7 @@ Ensure [Docker](https://www.docker.com/) and [Docker Compose](https://docs.docke
      ```
 
 4. **Access the Web Console**:
-   - Open your browser at **`http://localhost:5173`** (or your server's IP address).
+   - Open your browser at **`http://localhost:5173`** (or your server's Elastic IP / domain).
    - Register your account and sign in.
    - Your isolated tenant vault is automatically initialized at `data/users/{your_user_id}/`.
 
@@ -376,7 +423,7 @@ playwright install chromium
 # Configure environment variables
 cp .env.example .env
 ```
-Ensure `ANTHROPIC_API_KEY` and `JWT_SECRET` are set in `backend/.env`, then run:
+Ensure `ANTHROPIC_API_KEY` and `JWT_SECRET_KEY` are set in `backend/.env`, then run:
 ```bash
 python -m uvicorn main:app --host 127.0.0.1 --port 8000 --reload
 ```
@@ -397,37 +444,52 @@ npm run dev
 
 | Security / Anti-Detection Layer | Implementation Details |
 | :--- | :--- |
-| **Row-Level Tenant Security** | Every database query enforces `WHERE user_id = current_user.id`. Cross-user data leakage is physically impossible. |
-| **Zero-Theft Storage Vaults** | Resumes, tailored PDFs, and settings are stored strictly in `data/users/{uid}/`. Static mounts validate authorization. |
-| **Anti-Hijacking OTP Guard** | Naukri mobile OTP and Playwright browser cookies are partitioned in `data/users/{uid}/browser_session/`. Disconnecting User B never affects User A. |
-| **Recruiter Action Tracking** | Closed-loop polling tracks recruiter resume views, downloads, and shortlistings, serving deep links directly to the candidate. |
-| **Daily Resdex Freshness** | Automatically re-uploads master resume PDF every morning to pin candidate profile freshness to "Updated Today" on Page 1. |
-| **Market Radar Skill-Gap** | Extracts keyword frequency from job descriptions to alert candidates on missing tech skills. |
+| **Row-Level Tenant Security** | Every database query enforces `WHERE user_id = current_user.id`. Cross-user data leakage is prevented at the ORM query layer. |
+| **Zero-Theft Storage Vaults** | Resumes, tailored PDFs, `boost_history.json`, and `proxy_geo.json` are stored strictly in `data/users/{uid}/`. |
+| **Anti-Hijacking OTP Guard** | Naukri/Indeed OTP sessions and Playwright cookies are partitioned in `data/users/{uid}/browser_session/` (`indeed_session/`) with per-user browser mutex locks. |
+| **Custom Stealth & Device Masks** | Deterministic per-user Windows GPU/UA profiles, Chrome-accurate `4`/`8` GB `deviceMemory`, safe desktop viewports (`1280x800`–`1920x1080`), Bézier cursor trajectories, and `12–35ms` / `35–110ms` typing jitter. |
+| **Smart Bandwidth Saver** | Headless contexts block `image`, `media`, `font`, and ad/analytics trackers (`google-analytics`, `doubleclick`, etc.) while keeping HTML/CSS/JS/API and OTP pages functional. |
+| **4-Level Indian Sticky Proxy** | Auto-detects client Indian city (ignoring VPNs & private IPs), falls back through `PersonalInfo.location` → `preferred_locations` → deterministic metro, and assigns `u{uid}_{YYYYMMDD}` sticky sessions. |
+| **Staggered Multi-User Cadence** | Office-hours scheduler (`9 AM–9 PM IST`, `1h work / 30m rest`) shuffles active tenants and staggers triggers across `1–3m` gaps within a `30m` spread. |
+| **Persistent Booster & Daily Caps** | Daily application limits (default `7/day`, customizable `1–50/day`) and persistent `1 auto + 1 manual/day` Resdex boost caps survive container restarts. |
 | **Private Beta Admin Gate** | Background auto-pilot execution requires administrative approval (`User.is_approved == True`). |
-| **Indian Residential Proxy** | Routes headless Playwright traffic through an Indian residential IP when running on international cloud servers to bypass Akamai geo-blocking. |
-| **Anti-Eavesdropping SSE Guard** | Real-time event streams (`/api/events/stream`) require valid JWT authentication and filter events strictly to the recipient's `user_id`. |
-| **Master User Deletion Shield** | Tenant cleanup functions in `user_cleanup.py` refuse deletion of Master User ID: 1 (`Rayavaram Jayasurya`) to protect system integrity. |
-| **Dual-Engine DB Support** | Operates on embedded multi-tenant SQLite with WAL mode, or connects to Cloud PostgreSQL via `DATABASE_URL` with zero code rewrites. |
-| **Strict Anti-Ban Quotas** | Daily application rate limiters (default 25/day, customizable per candidate) pause the auto-pilot when reaching safety ceilings. |
+| **Anti-Eavesdropping SSE Guard** | Real-time event streams (`/api/events/stream`) require valid JWT authentication and scope events strictly to `user_id`. |
+| **Master User Deletion Shield** | Tenant cleanup functions in `user_cleanup.py` refuse deletion of Master User ID `1` (`Rayavaram Jayasurya`) unless explicitly overridden. |
+| **Dual-Engine DB Support** | Runs on PostgreSQL 16 in Docker Compose or embedded SQLite (WAL mode) locally via `DATABASE_URL` with zero code rewrites. |
 
 ---
 
 ## 🧪 Verification Test Suites
 
-Every architectural layer is backed by dedicated, automated test suites located in `backend/`:
+Automated test suites are located in `backend/` and `backend/tests/`:
 
 | Test Suite | Scope & Verification Coverage | Status |
 | :--- | :--- | :--- |
+| **`tests/test_stealth.py`** | Stealth DOM spoofing, Bézier math, bot challenge detection, bandwidth saver, per-user viewports/GPU masks, JobSpy proxy, persistent booster caps, worker env bounds, staggered scheduling & 4-level proxy geo (`15` tests) | ✅ Passed (`15/15`) |
+| **`tests/test_browser.py`** | Persistent Chromium context, cookie retention across restarts, `navigator.webdriver` neutralization & pacing (`5` checks) | ✅ Passed (`5/5`) |
 | **`test_naukri_tracker_e2e.py`** | Closed-loop recruiter action polling, event ingestion & notification drawer deep links | ✅ Passed |
 | **`test_feature2_e2e.py`** | Market radar distribution, tech demand aggregation, and profile skill-gap analytics | ✅ Passed |
 | **`test_private_beta_e2e.py`** | Private beta registration, admin approval workflow, and scheduler execution gates | ✅ Passed |
-| **`test_phase1.py`** | Users DB schema, password hashing, JWT creation & validation, tenant-scoped queries | ✅ Passed |
-| **`test_phase2_step1-4.py`** | Per-user storage vaults, zero-theft resume checks, headless OTP flow, tenant portal logout | ✅ Passed |
-| **`test_phase3_step1-3.py`** | MultiTenantTaskQueue concurrency, per-user lock isolation, SSE anti-eavesdropping guard | ✅ Passed |
-| **`test_phase4_step1-3.py`** | Dockerfile configurations, Nginx reverse proxy syntax, Docker Compose service validation | ✅ Passed |
-| **`test_phase5_step3.py`** | Concurrent multi-tenant task execution, discrete skill profiles, snapshot isolation & tenant purge | ✅ Passed |
+| **`tests/test_phase1.py`** | Users DB schema, password hashing, JWT creation & validation, tenant-scoped queries | ✅ Passed |
+| **`tests/test_phase2_step1-4.py`** | Per-user storage vaults, zero-theft resume checks, headless OTP flow, tenant portal logout | ✅ Passed |
+| **`tests/test_phase3_step1-3.py`** | `MultiTenantTaskQueue` concurrency, per-user lock isolation, SSE anti-eavesdropping guard | ✅ Passed |
+| **`tests/test_phase4_step1-3.py`** | Dockerfile configurations, Nginx reverse proxy syntax, Docker Compose service validation | ✅ Passed |
+| **`tests/test_phase5_step1-3.py`** | Concurrent multi-tenant execution, discrete skill profiles, snapshot isolation & tenant purge | ✅ Passed |
 
-Run test suites using:
+Run the stealth, proxy, and browser verification suites from `backend/`:
+```bash
+cd backend
+
+# On Windows (venv):
+.\venv\Scripts\python.exe -m pytest tests/test_stealth.py -v
+$env:PYTHONPATH="."; .\venv\Scripts\python.exe tests/test_browser.py
+
+# On Linux/macOS:
+python -m pytest tests/test_stealth.py -v
+PYTHONPATH=. python tests/test_browser.py
+```
+
+Run end-to-end feature suites from `backend/`:
 ```bash
 cd backend
 python test_naukri_tracker_e2e.py
@@ -439,7 +501,7 @@ python test_private_beta_e2e.py
 
 ## 👨‍💻 Lead Architect & Benchmark Reference
 
-This platform was designed, engineered, and architected by **Rayavaram Jayasurya (JAI)**. 
+This platform was designed, engineered, and architected by **Rayavaram Jayasurya (JAI)**.
 
 The reference architecture has been reviewed, selected, and indexed into the **[XERJ Corpus Hub](https://hub.xerj.org/contributors/Jayasurya227)** (founded by Ivan Novikov, Y Combinator alumnus & Wallarm CEO) as a verified worked example for AI coding agents retrieving battle-tested automation architectures.
 

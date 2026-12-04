@@ -1325,7 +1325,7 @@ async def launch_naukri_session(current_user: CurrentUser):
 
 
 @app.post("/api/portals/naukri/connect-mobile", response_model=NaukriConnectResponse, tags=["Portals"])
-async def connect_naukri_mobile(req: NaukriMobileConnectRequest, current_user: CurrentUser):
+async def connect_naukri_mobile(req: NaukriMobileConnectRequest, request: Request, current_user: CurrentUser):
     """
     Dual-Mode Mobile Portal Connection.
     Initiates a silent background login session for Naukri in a worker thread scoped strictly to current_user.
@@ -1335,6 +1335,8 @@ async def connect_naukri_mobile(req: NaukriMobileConnectRequest, current_user: C
       - 'ERROR': if credentials or connection failed.
     """
     logger.info(f"Mobile Naukri connection requested for User {current_user.id} (identifier: {req.identifier[:4]}***)")
+    from app.core.proxy_geo import schedule_client_ip_geo_update
+    schedule_client_ip_geo_update(current_user.id, request)
     result = await headless_auth_manager.start_naukri_login(
         identifier=req.identifier,
         password=req.password,

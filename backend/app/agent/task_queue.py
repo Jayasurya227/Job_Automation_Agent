@@ -13,6 +13,7 @@ Key Architecture:
 
 import asyncio
 import logging
+import os
 import random
 import time
 import uuid
@@ -25,7 +26,20 @@ from app.utils.event_bus import emit_event
 
 logger = logging.getLogger("agent.task_queue")
 
-DEFAULT_MAX_CONCURRENT_WORKERS = 2
+def get_configured_max_workers() -> int:
+    """
+    Resolves MAX_CONCURRENT_WORKERS from environment safely within [1, 4].
+    Defaults to 2, which fits comfortably in a 4 GB AWS EC2 (t3.medium) stack.
+    """
+    raw = os.getenv("MAX_CONCURRENT_WORKERS", "2")
+    try:
+        parsed = int(str(raw).strip())
+    except (TypeError, ValueError):
+        return 2
+    return max(1, min(4, parsed))
+
+
+DEFAULT_MAX_CONCURRENT_WORKERS = get_configured_max_workers()
 DEFAULT_MIN_NAUKRI_INTERVAL_SECONDS = 3.5
 
 

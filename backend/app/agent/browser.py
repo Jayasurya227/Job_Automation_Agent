@@ -19,16 +19,22 @@ try:
         build_stealth_js,
         get_stealth_chromium_args,
         get_random_fingerprint,
+        get_user_fingerprint,
+        get_user_viewport,
         generate_bezier_trajectory,
         check_bot_challenge,
+        apply_bandwidth_saver_async,
     )
 except ImportError:
     from .stealth import (
         build_stealth_js,
         get_stealth_chromium_args,
         get_random_fingerprint,
+        get_user_fingerprint,
+        get_user_viewport,
         generate_bezier_trajectory,
         check_bot_challenge,
+        apply_bandwidth_saver_async,
     )
 
 # Path to persistent browser user data directory (gitignored)
@@ -84,14 +90,21 @@ class BrowserSessionManager:
         self,
         session_dir: Optional[Path] = None,
         headless: bool = True,
-        viewport_width: int = 1280,
-        viewport_height: int = 800,
+        viewport_width: Optional[int] = None,
+        viewport_height: Optional[int] = None,
         user_agent: Optional[str] = None,
+        user_id: Optional[int] = None,
     ):
         self.session_dir = Path(session_dir or DEFAULT_SESSION_DIR)
         self.headless = headless
-        self.viewport = {"width": viewport_width, "height": viewport_height}
-        self.user_agent = user_agent or get_random_fingerprint()["user_agent"]
+        self.user_id = user_id
+        self.fingerprint = get_user_fingerprint(user_id) if user_id is not None else get_random_fingerprint()
+        default_vp = get_user_viewport(user_id) if user_id is not None else {"width": 1280, "height": 800}
+        self.viewport = {
+            "width": viewport_width if viewport_width is not None else default_vp["width"],
+            "height": viewport_height if viewport_height is not None else default_vp["height"],
+        }
+        self.user_agent = user_agent or self.fingerprint["user_agent"]
         self._ensure_session_dir()
 
     def _ensure_session_dir(self) -> None:
@@ -122,7 +135,7 @@ class BrowserSessionManager:
         async with async_playwright() as playwright:
             context = None
             from app.config import get_playwright_proxy_config
-            proxy_cfg = get_playwright_proxy_config()
+            proxy_cfg = get_playwright_proxy_config(user_id=self.user_id)
 
             # Prioritize genuine Google Chrome / Edge to bypass Akamai EdgeSuite bot detection
             for ch in ["chrome", "msedge", None]:
@@ -162,8 +175,10 @@ class BrowserSessionManager:
                     fallback_kwargs["proxy"] = proxy_cfg
                 context = await playwright.chromium.launch_persistent_context(**fallback_kwargs)
 
-            # Inject anti-detection stealth script into all existing & future pages
-            await context.add_init_script(build_stealth_js())
+            # Inject anti-detection stealth script matched to the session's user_agent & GPU profile
+            await context.add_init_script(build_stealth_js(self.fingerprint))
+            if is_headless:
+                await apply_bandwidth_saver_async(context)
 
             # Auto-inject authenticated portal cookies (Naukri/Indeed) from persistent JSON if present
             await self._inject_saved_cookies(context)

@@ -27,8 +27,11 @@ try:
         build_stealth_js,
         get_stealth_chromium_args,
         get_random_fingerprint,
+        get_user_fingerprint,
+        get_user_viewport,
         HumanInteractionEngine,
         check_bot_challenge,
+        apply_bandwidth_saver_sync,
     )
 except ImportError:
     from ..config import DATA_DIR, OUTPUT_DIR
@@ -39,8 +42,11 @@ except ImportError:
         build_stealth_js,
         get_stealth_chromium_args,
         get_random_fingerprint,
+        get_user_fingerprint,
+        get_user_viewport,
         HumanInteractionEngine,
         check_bot_challenge,
+        apply_bandwidth_saver_sync,
     )
 
 logger = logging.getLogger("applier")
@@ -1332,6 +1338,8 @@ class EasyApplyFiller:
         session_dir.mkdir(parents=True, exist_ok=True)
         sanitize_session_preferences(session_dir)
 
+        user_fp = get_user_fingerprint(self.user_id)
+
         with sync_playwright() as p:
             launch_args = list(get_stealth_chromium_args())
             launch_args.extend(["--no-first-run", "--no-default-browser-check"])
@@ -1340,15 +1348,15 @@ class EasyApplyFiller:
                 "headless": self.headless,
                 "channel": "chrome",
                 "args": launch_args,
-                "viewport": {"width": 1280, "height": 800},
-                "user_agent": DEFAULT_USER_AGENT,
+                "viewport": get_user_viewport(self.user_id),
+                "user_agent": user_fp["user_agent"],
                 "locale": "en-US",
                 "timezone_id": "Asia/Kolkata",
                 "ignore_https_errors": True,
             }
 
             from app.config import get_playwright_proxy_config
-            proxy_cfg = get_playwright_proxy_config()
+            proxy_cfg = get_playwright_proxy_config(user_id=self.user_id)
             if proxy_cfg:
                 launch_kwargs["proxy"] = proxy_cfg
                 logger.info(f"Applier routing traffic via proxy: {proxy_cfg.get('server')}")
@@ -1359,7 +1367,9 @@ class EasyApplyFiller:
                 del launch_kwargs["channel"]
                 context = p.chromium.launch_persistent_context(**launch_kwargs)
 
-            context.add_init_script(build_stealth_js())
+            context.add_init_script(build_stealth_js(user_fp))
+            if self.headless:
+                apply_bandwidth_saver_sync(context)
             page = context.pages[0] if context.pages else context.new_page()
 
             # Specialized handler for live Naukri applications

@@ -12,6 +12,7 @@ Standards: Rule 1 (Zero Blind Trust), Rule 2 (Type & Schema Safety), Rule 3 (Low
 import asyncio
 import json
 import logging
+import random
 import time
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
@@ -35,6 +36,40 @@ def get_now_ist() -> datetime:
 
 OFFICE_START_HOUR = 9   # 9:00 AM IST
 OFFICE_END_HOUR = 21    # 9:00 PM IST (21:00)
+DEFAULT_STAGGER_MIN_GAP_SECONDS = 60.0
+DEFAULT_STAGGER_MAX_GAP_SECONDS = 180.0
+DEFAULT_STAGGER_MAX_SPREAD_SECONDS = 1800.0
+
+
+def compute_stagger_schedule(
+    user_ids: List[int],
+    min_gap_seconds: float = DEFAULT_STAGGER_MIN_GAP_SECONDS,
+    max_gap_seconds: float = DEFAULT_STAGGER_MAX_GAP_SECONDS,
+    max_spread_seconds: float = DEFAULT_STAGGER_MAX_SPREAD_SECONDS,
+) -> List[tuple[int, float]]:
+    """
+    Randomizes user execution order and assigns staggered start offsets (in seconds)
+    so multi-user Auto-Pilot slots spread organically across the 1-hour work window.
+    Single-user runs always receive a 0.0s delay for immediate execution.
+    """
+    if not user_ids:
+        return []
+    if len(user_ids) == 1:
+        return [(user_ids[0], 0.0)]
+
+    shuffled = list(user_ids)
+    random.shuffle(shuffled)
+
+    raw_gaps = [random.uniform(min_gap_seconds, max_gap_seconds) for _ in range(len(shuffled) - 1)]
+    total_raw = sum(raw_gaps)
+    scale = min(1.0, max_spread_seconds / total_raw) if total_raw > 0 else 1.0
+
+    schedule: List[tuple[int, float]] = [(shuffled[0], 0.0)]
+    cumulative = 0.0
+    for uid, gap in zip(shuffled[1:], raw_gaps):
+        cumulative += gap * scale
+        schedule.append((uid, round(cumulative, 2)))
+    return schedule
 
 TIMETABLE_SLOTS = [
     {"start": 540, "end": 600, "phase": "work", "slot_id": 1, "time_label": "09:00 AM – 10:00 AM", "name": "Work Slot 1"},
@@ -172,6 +207,7 @@ class AutoPilotScheduler:
         self._night_standby_notified: bool = False
         self._user_states: Dict[int, Dict[str, Any]] = {}
         self._user_locks: Dict[int, asyncio.Lock] = {}
+        self._stagger_tasks: Dict[int, asyncio.Task] = {}
 
     def _get_user_lock(self, user_id: int) -> asyncio.Lock:
         if user_id not in self._user_locks:
@@ -429,10 +465,63 @@ class AutoPilotScheduler:
             finally:
                 state["is_executing"] = False
 
+    def _cancel_stagger_tasks(self) -> None:
+        """Cancels any pending staggered Auto-Pilot dispatch timers cleanly."""
+        for task in list(self._stagger_tasks.values()):
+            if task and not task.done():
+                task.cancel()
+        self._stagger_tasks.clear()
+
+    def _has_active_autopilot_task(self, user_id: int) -> bool:
+        """Returns True if user_id already has a queued or running autopilot_run task."""
+        state = self._get_or_create_user_state(user_id)
+        if state.get("is_executing"):
+            return True
+        for t in task_queue.list_user_tasks(user_id=user_id, limit=20):
+            if t.get("task_type") == "autopilot_run" and t.get("status") in ("QUEUED", "RUNNING"):
+                return True
+        return False
+
+    async def _enqueue_autopilot_run(self, user_id: int, trigger_source: str) -> None:
+        await task_queue.enqueue_task(
+            user_id=user_id,
+            task_type="autopilot_run",
+            payload={"trigger_source": trigger_source},
+            custom_coro_fn=lambda t, src=trigger_source: self.execute_run(user_id=t.user_id, trigger_source=src),
+        )
+
+    async def _delayed_enqueue(self, user_id: int, delay_seconds: float, trigger_source: str) -> None:
+        """Waits for the user's staggered offset, re-validates eligibility, and enqueues."""
+        try:
+            if delay_seconds > 0:
+                await asyncio.sleep(delay_seconds)
+
+            now = get_now_ist()
+            if now.hour >= OFFICE_END_HOUR or now.hour < OFFICE_START_HOUR:
+                logger.info(f"🌙 [User {user_id}] Staggered run skipped because office hours ended.")
+                return
+
+            prof = load_user_profile(user_id)
+            if not getattr(prof.preferences, "autopilot_enabled", False):
+                logger.info(f"⏸️ [User {user_id}] Staggered run skipped because Auto-Pilot was turned off.")
+                return
+
+            if self._has_active_autopilot_task(user_id):
+                logger.debug(f"⏭️ [User {user_id}] Staggered run skipped; Auto-Pilot task already active/queued.")
+                return
+
+            await self._enqueue_autopilot_run(user_id, trigger_source)
+        except asyncio.CancelledError:
+            pass
+        except Exception as err:
+            logger.debug(f"Staggered enqueue notice for User {user_id}: {err}")
+        finally:
+            self._stagger_tasks.pop(user_id, None)
+
     async def execute_all_active_users(self, trigger_source: str = "scheduler_tick"):
         """
         Iterates dynamically over all active users in the database and triggers their
-        Auto-Pilot execution if enabled. Zero hardcoded limits on user count.
+        Auto-Pilot execution with randomized multi-user staggering inside the work slot.
         """
         active_user_ids = []
         try:
@@ -443,20 +532,28 @@ class AutoPilotScheduler:
             logger.warning(f"Failed to query active users for scheduler: {db_err}")
             active_user_ids = [1]
 
-        logger.info(f"🔄 Evaluating Auto-Pilot for {len(active_user_ids)} active user(s): {active_user_ids}...")
+        enabled_uids: List[int] = []
         for uid in active_user_ids:
             try:
                 prof = load_user_profile(uid)
                 if getattr(prof.preferences, "autopilot_enabled", False):
-                    # Enqueue through rate-limited task queue
-                    await task_queue.enqueue_task(
-                        user_id=uid,
-                        task_type="autopilot_run",
-                        payload={"trigger_source": trigger_source},
-                        custom_coro_fn=lambda t: self.execute_run(user_id=t.user_id, trigger_source=trigger_source)
-                    )
+                    pending = self._stagger_tasks.get(uid)
+                    if (pending and not pending.done()) or self._has_active_autopilot_task(uid):
+                        continue
+                    enabled_uids.append(uid)
             except Exception as u_err:
                 logger.debug(f"User {uid} profile evaluation notice: {u_err}")
+
+        schedule = compute_stagger_schedule(enabled_uids)
+        logger.info(f"🔄 Evaluating Auto-Pilot for {len(enabled_uids)} enabled user(s); staggered schedule: {schedule}")
+
+        for uid, delay_sec in schedule:
+            if delay_sec <= 0.0:
+                await self._enqueue_autopilot_run(uid, trigger_source)
+            else:
+                self._stagger_tasks[uid] = asyncio.create_task(
+                    self._delayed_enqueue(uid, delay_sec, trigger_source)
+                )
 
     async def _loop(self):
         """Background loop managing dynamic office hours (9:00 AM – 9:00 PM IST)."""
@@ -471,7 +568,8 @@ class AutoPilotScheduler:
 
                 # 1. Automatic 9:00 PM Cutoff: Enter night standby without resetting user preference
                 if now.hour >= OFFICE_END_HOUR or now.hour < OFFICE_START_HOUR:
-                    # Office hours are closed; reset executed slot tracking for morning
+                    # Office hours are closed; cancel pending staggered starts & reset slot tracking
+                    self._cancel_stagger_tasks()
                     self._last_executed_slot_id = 0
 
                     # Only broadcast night standby cutoff event ONCE when entering night hours
@@ -534,6 +632,7 @@ class AutoPilotScheduler:
     def stop(self):
         """Stops the scheduler loop gracefully."""
         self._is_running = False
+        self._cancel_stagger_tasks()
         if self._task and not self._task.done():
             self._task.cancel()
         logger.info("🛑 AutoPilotScheduler stopped.")

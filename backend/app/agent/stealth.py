@@ -17,7 +17,7 @@ logger = logging.getLogger("agent.stealth")
 # 1. Realistic User-Agent & Client Hints Pool
 # =====================================================================
 
-STEALTH_USER_AGENTS = [
+STEALTH_USER_AGENTS: List[Dict[str, Any]] = [
     {
         "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36",
         "sec_ch_ua": '"Chromium";v="130", "Google Chrome";v="130", "Not?A_Brand";v="99"',
@@ -25,6 +25,8 @@ STEALTH_USER_AGENTS = [
         "platform_version": "10.0.0",
         "vendor": "Google Inc.",
         "renderer": "ANGLE (NVIDIA, NVIDIA GeForce RTX 3070 Direct3D11 vs_5_0 ps_5_0, D3D11)",
+        "cores": 8,
+        "memory": 8,
     },
     {
         "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/129.0.0.0 Safari/537.36",
@@ -33,6 +35,8 @@ STEALTH_USER_AGENTS = [
         "platform_version": "10.0.0",
         "vendor": "Google Inc.",
         "renderer": "ANGLE (Intel, Intel(R) Iris(R) Xe Graphics Direct3D11 vs_5_0 ps_5_0, D3D11)",
+        "cores": 8,
+        "memory": 8,
     },
     {
         "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36",
@@ -41,19 +45,78 @@ STEALTH_USER_AGENTS = [
         "platform_version": "10.0.0",
         "vendor": "Google Inc.",
         "renderer": "ANGLE (NVIDIA, NVIDIA GeForce RTX 4060 Direct3D11 vs_5_0 ps_5_0, D3D11)",
+        "cores": 12,
+        "memory": 8,
+    },
+    {
+        "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+        "sec_ch_ua": '"Chromium";v="131", "Google Chrome";v="131", "Not?A_Brand";v="24"',
+        "platform": "Windows",
+        "platform_version": "10.0.0",
+        "vendor": "Google Inc.",
+        "renderer": "ANGLE (AMD, AMD Radeon(TM) Graphics Direct3D11 vs_5_0 ps_5_0, D3D11)",
+        "cores": 8,
+        "memory": 4,
+    },
+    {
+        "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36",
+        "sec_ch_ua": '"Chromium";v="130", "Google Chrome";v="130", "Not?A_Brand";v="99"',
+        "platform": "Windows",
+        "platform_version": "10.0.0",
+        "vendor": "Google Inc.",
+        "renderer": "ANGLE (Intel, Intel(R) UHD Graphics 630 Direct3D11 vs_5_0 ps_5_0, D3D11)",
+        "cores": 4,
+        "memory": 4,
     },
 ]
 
-def get_random_fingerprint() -> Dict[str, str]:
+
+def _deterministic_user_index(user_id: Optional[int], pool_size: int) -> int:
+    """Maps a numeric user_id stably into [0, pool_size - 1]."""
+    try:
+        uid = int(user_id) if user_id is not None else 1
+    except (TypeError, ValueError):
+        uid = 1
+    return (max(1, uid) - 1) % pool_size
+
+
+def get_random_fingerprint() -> Dict[str, Any]:
     """Returns a synchronized User-Agent, Client Hints, and WebGL renderer profile."""
-    return random.choice(STEALTH_USER_AGENTS)
+    return dict(random.choice(STEALTH_USER_AGENTS))
+
+
+def get_user_fingerprint(user_id: Optional[int] = 1) -> Dict[str, Any]:
+    """
+    Returns a consistent User-Agent, WebGL GPU, and hardware profile scoped to user_id
+    so every module (auth, scrape, apply, boost, tracker) presents the same virtual device.
+    """
+    idx = _deterministic_user_index(user_id, len(STEALTH_USER_AGENTS))
+    return dict(STEALTH_USER_AGENTS[idx])
+
+
+STEALTH_VIEWPORTS: List[Dict[str, int]] = [
+    {"width": 1280, "height": 800},
+    {"width": 1366, "height": 768},
+    {"width": 1440, "height": 900},
+    {"width": 1536, "height": 864},
+    {"width": 1920, "height": 1080},
+]
+
+
+def get_user_viewport(user_id: Optional[int] = 1) -> Dict[str, int]:
+    """
+    Returns a consistent desktop viewport size scoped deterministically to user_id.
+    Only safe desktop resolutions (>= 1280px wide) are used so Naukri desktop layouts never break.
+    """
+    idx = _deterministic_user_index(user_id, len(STEALTH_VIEWPORTS))
+    return dict(STEALTH_VIEWPORTS[idx])
 
 
 # =====================================================================
 # 2. Comprehensive Anti-Detection JS Injection (Neutralizes Bot Shields)
 # =====================================================================
 
-def build_stealth_js(fp: Optional[Dict[str, str]] = None) -> str:
+def build_stealth_js(fp: Optional[Dict[str, Any]] = None) -> str:
     """
     Generates dynamic anti-detection script injected into page DOM before scripts run.
     Neutralizes:
@@ -65,8 +128,10 @@ def build_stealth_js(fp: Optional[Dict[str, str]] = None) -> str:
     - Permissions API query flags
     """
     profile = fp or STEALTH_USER_AGENTS[0]
-    webgl_vendor = profile.get("vendor", "Google Inc. (NVIDIA)")
-    webgl_renderer = profile.get("renderer", "ANGLE (NVIDIA, NVIDIA GeForce RTX 3070 Direct3D11 vs_5_0 ps_5_0)")
+    webgl_vendor = profile.get("vendor", "Google Inc.")
+    webgl_renderer = profile.get("renderer", "ANGLE (NVIDIA, NVIDIA GeForce RTX 3070 Direct3D11 vs_5_0 ps_5_0, D3D11)")
+    hw_cores = int(profile.get("cores", 8))
+    hw_mem = int(profile.get("memory", 8))
 
     return f"""
 (() => {{
@@ -83,11 +148,11 @@ def build_stealth_js(fp: Optional[Dict[str, str]] = None) -> str:
 
     // 2. Hardware specs: hardwareConcurrency & deviceMemory
     Object.defineProperty(navigator, 'hardwareConcurrency', {{
-        get: () => 8,
+        get: () => {hw_cores},
         configurable: true
     }});
     Object.defineProperty(navigator, 'deviceMemory', {{
-        get: () => 8,
+        get: () => {hw_mem},
         configurable: true
     }});
 
@@ -375,3 +440,78 @@ def check_bot_challenge(page: Any) -> Optional[str]:
         logger.debug(f"Bot challenge check notice: {e}")
 
     return None
+
+
+# =====================================================================
+# 7. Smart Bandwidth Saver (Saves 50-70% Residential Proxy Traffic)
+# =====================================================================
+
+BANDWIDTH_BLOCKED_RESOURCE_TYPES = {"image", "media", "font"}
+
+BANDWIDTH_BLOCKED_DOMAIN_KEYWORDS = (
+    "google-analytics.com",
+    "googletagmanager.com",
+    "doubleclick.net",
+    "googlesyndication.com",
+    "googleadservices.com",
+    "connect.facebook.net",
+    "facebook.net",
+    "hotjar.com",
+    "clarity.ms",
+    "mixpanel.com",
+    "segment.io",
+    "adservice.google",
+    "scorecardresearch.com",
+)
+
+
+def should_block_bandwidth_request(resource_type: str, url: str) -> bool:
+    """
+    Determines whether a Playwright network request should be aborted to conserve
+    residential proxy bandwidth without breaking HTML, CSS layout, JS, or Akamai checks.
+    """
+    clean_url = (url or "").strip().lower()
+    if clean_url.startswith(("data:", "blob:", "about:")):
+        return False
+
+    if (resource_type or "").strip().lower() in BANDWIDTH_BLOCKED_RESOURCE_TYPES:
+        return True
+
+    return any(domain in clean_url for domain in BANDWIDTH_BLOCKED_DOMAIN_KEYWORDS)
+
+
+def apply_bandwidth_saver_sync(context: Any) -> None:
+    """Attaches a synchronous Playwright route filter to drop images, media, fonts, and ad trackers."""
+    def _handle_route(route: Any) -> None:
+        try:
+            req = route.request
+            if should_block_bandwidth_request(req.resource_type, req.url):
+                route.abort()
+            else:
+                route.continue_()
+        except Exception:
+            pass
+
+    try:
+        context.route("**/*", _handle_route)
+    except Exception as e:
+        logger.debug(f"Sync bandwidth saver attach notice: {e}")
+
+
+async def apply_bandwidth_saver_async(context: Any) -> None:
+    """Attaches an asynchronous Playwright route filter to drop images, media, fonts, and ad trackers."""
+    async def _handle_route(route: Any) -> None:
+        try:
+            req = route.request
+            if should_block_bandwidth_request(req.resource_type, req.url):
+                await route.abort()
+            else:
+                await route.continue_()
+        except Exception:
+            pass
+
+    try:
+        await context.route("**/*", _handle_route)
+    except Exception as e:
+        logger.debug(f"Async bandwidth saver attach notice: {e}")
+

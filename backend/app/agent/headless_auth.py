@@ -35,7 +35,7 @@ from app.agent.browser import (
     sanitize_session_preferences,
     DEFAULT_USER_AGENT,
 )
-from app.agent.stealth import get_stealth_chromium_args, build_stealth_js
+from app.agent.stealth import get_stealth_chromium_args, build_stealth_js, get_user_viewport, get_user_fingerprint
 from login_session import check_portal_login_sync
 
 logger = logging.getLogger("agent.headless_auth")
@@ -180,14 +180,15 @@ class HeadlessAuthManager:
             launch_args.extend(["--no-first-run", "--no-default-browser-check"])
 
             from app.config import get_playwright_proxy_config
-            proxy_cfg = get_playwright_proxy_config()
+            proxy_cfg = get_playwright_proxy_config(user_id=user_id)
 
+            user_fp = get_user_fingerprint(user_id)
             launch_kwargs = {
                 "user_data_dir": str(target_session_dir),
                 "headless": True,
                 "args": launch_args,
-                "user_agent": DEFAULT_USER_AGENT,
-                "viewport": {"width": 1280, "height": 800},
+                "user_agent": user_fp["user_agent"],
+                "viewport": get_user_viewport(user_id),
                 "locale": "en-US",
                 "timezone_id": "Asia/Kolkata",
                 "ignore_https_errors": True,
@@ -208,7 +209,7 @@ class HeadlessAuthManager:
             if not context:
                 context = await p.chromium.launch_persistent_context(**launch_kwargs)
 
-            await context.add_init_script(build_stealth_js())
+            await context.add_init_script(build_stealth_js(user_fp))
             page = context.pages[0] if context.pages else await context.new_page()
 
             logger.info("Navigating to https://www.naukri.com/nlogin/login ...")
@@ -550,14 +551,15 @@ class HeadlessAuthManager:
             launch_args.extend(["--no-first-run", "--no-default-browser-check"])
 
             from app.config import get_playwright_proxy_config
-            proxy_cfg = get_playwright_proxy_config()
+            proxy_cfg = get_playwright_proxy_config(user_id=user_id)
 
+            user_fp = get_user_fingerprint(user_id)
             launch_kwargs = {
                 "user_data_dir": str(target_session_dir),
                 "headless": True,
                 "args": launch_args,
-                "user_agent": DEFAULT_USER_AGENT,
-                "viewport": {"width": 1280, "height": 800},
+                "user_agent": user_fp["user_agent"],
+                "viewport": get_user_viewport(user_id),
                 "locale": "en-US",
                 "timezone_id": "Asia/Kolkata",
                 "ignore_https_errors": True,
@@ -578,7 +580,7 @@ class HeadlessAuthManager:
             if not context:
                 context = await p.chromium.launch_persistent_context(**launch_kwargs)
 
-            await context.add_init_script(build_stealth_js())
+            await context.add_init_script(build_stealth_js(user_fp))
             page = context.pages[0] if context.pages else await context.new_page()
 
             logger.info("Navigating to https://secure.indeed.com/auth ...")

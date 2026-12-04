@@ -121,11 +121,72 @@ OTP_EXPIRE_MINUTES: int = 10  # 10 minutes OTP validity window
 RESIDENTIAL_PROXY_SERVER: Optional[str] = os.getenv("RESIDENTIAL_PROXY_SERVER") or os.getenv("PROXY_SERVER")
 RESIDENTIAL_PROXY_USERNAME: Optional[str] = os.getenv("RESIDENTIAL_PROXY_USERNAME") or os.getenv("PROXY_USERNAME")
 RESIDENTIAL_PROXY_PASSWORD: Optional[str] = os.getenv("RESIDENTIAL_PROXY_PASSWORD") or os.getenv("PROXY_PASSWORD")
+RESIDENTIAL_PROXY_PROVIDER: str = (os.getenv("RESIDENTIAL_PROXY_PROVIDER") or "generic").strip().lower()
+RESIDENTIAL_PROXY_CITY_TARGETING: bool = (os.getenv("RESIDENTIAL_PROXY_CITY_TARGETING", "true").strip().lower() in ("true", "1", "yes"))
 
-def get_playwright_proxy_config() -> Optional[Dict[str, str]]:
+
+def _get_ist_date_compact() -> str:
+    from datetime import datetime, timezone, timedelta
+    return datetime.now(timezone(timedelta(hours=5, minutes=30))).strftime("%Y%m%d")
+
+
+def format_provider_proxy_credentials(
+    username: Optional[str],
+    password: Optional[str],
+    user_id: Optional[int] = None,
+    city: Optional[str] = None,
+    provider: Optional[str] = None,
+    city_targeting: Optional[bool] = None,
+    date_str: Optional[str] = None,
+) -> tuple[Optional[str], Optional[str]]:
+    """
+    Appends per-user Indian sticky-session parameters according to the active
+    residential proxy provider ('iproyal', 'dataimpulse', or 'generic').
+    """
+    clean_user = username.strip() if username and username.strip() else None
+    clean_pass = password.strip() if password and password.strip() else None
+    if user_id is None:
+        return clean_user, clean_pass
+
+    active_provider = (provider if provider is not None else RESIDENTIAL_PROXY_PROVIDER).strip().lower()
+    use_city = RESIDENTIAL_PROXY_CITY_TARGETING if city_targeting is None else bool(city_targeting)
+    uid = max(1, int(user_id))
+    session_date = date_str or _get_ist_date_compact()
+    session_tag = f"u{uid}_{session_date}"
+
+    if active_provider == "iproyal" and clean_pass:
+        parts = [clean_pass]
+        if "_country-" not in clean_pass:
+            parts.append("country-in")
+        if use_city and city and "_city-" not in clean_pass:
+            parts.append(f"city-{city.strip().lower()}")
+        if "_session-" not in clean_pass:
+            parts.append(f"session-{session_tag}")
+        if "_lifetime-" not in clean_pass:
+            parts.append("lifetime-12h")
+        return clean_user, "_".join(parts)
+
+    if active_provider == "dataimpulse" and clean_user:
+        # DataImpulse sticky syntax on username: baseuser__cr.in;sessid.u1_20261204 (optional ;city.hyderabad)
+        if "__" in clean_user or "sessid." in clean_user:
+            return clean_user, clean_pass
+        params = ["cr.in"]
+        if use_city and city:
+            params.append(f"city.{city.strip().lower()}")
+        params.append(f"sessid.{session_tag}")
+        return f"{clean_user}__{';'.join(params)}", clean_pass
+
+    return clean_user, clean_pass
+
+
+def get_playwright_proxy_config(
+    user_id: Optional[int] = None,
+    city: Optional[str] = None,
+) -> Optional[Dict[str, str]]:
     """
     Returns a Playwright-compatible proxy configuration dict if configured, else None.
-    If no proxy is set, returns None so browsers connect directly (free local dev).
+    When user_id is provided with a supported provider ('iproyal' or 'dataimpulse'),
+    automatically pins the user to their stable Indian metro sticky session.
     """
     if not RESIDENTIAL_PROXY_SERVER or not RESIDENTIAL_PROXY_SERVER.strip():
         return None
@@ -133,8 +194,50 @@ def get_playwright_proxy_config() -> Optional[Dict[str, str]]:
     if not server_clean.startswith("http://") and not server_clean.startswith("https://") and not server_clean.startswith("socks5://"):
         server_clean = f"http://{server_clean}"
     proxy_dict = {"server": server_clean}
-    if RESIDENTIAL_PROXY_USERNAME and RESIDENTIAL_PROXY_USERNAME.strip():
-        proxy_dict["username"] = RESIDENTIAL_PROXY_USERNAME.strip()
-    if RESIDENTIAL_PROXY_PASSWORD and RESIDENTIAL_PROXY_PASSWORD.strip():
-        proxy_dict["password"] = RESIDENTIAL_PROXY_PASSWORD.strip()
+
+    target_city = city
+    if user_id is not None and not target_city and RESIDENTIAL_PROXY_CITY_TARGETING and RESIDENTIAL_PROXY_PROVIDER in ("iproyal", "dataimpulse"):
+        try:
+            from app.core.proxy_geo import resolve_user_proxy_city
+            target_city = resolve_user_proxy_city(user_id)
+        except Exception:
+            target_city = None
+
+    fmt_user, fmt_pass = format_provider_proxy_credentials(
+        username=RESIDENTIAL_PROXY_USERNAME,
+        password=RESIDENTIAL_PROXY_PASSWORD,
+        user_id=user_id,
+        city=target_city,
+    )
+    if fmt_user:
+        proxy_dict["username"] = fmt_user
+    if fmt_pass:
+        proxy_dict["password"] = fmt_pass
     return proxy_dict
+
+
+def get_proxy_url(
+    user_id: Optional[int] = None,
+    city: Optional[str] = None,
+) -> Optional[str]:
+    """
+    Returns an authenticated proxy URL string (e.g. http://user:pass@host:port)
+    derived from RESIDENTIAL_PROXY_* settings for JobSpy and HTTP clients, or None.
+    """
+    cfg = get_playwright_proxy_config(user_id=user_id, city=city)
+    if not cfg:
+        return None
+    from urllib.parse import quote, urlsplit, urlunsplit
+
+    parts = urlsplit(cfg["server"])
+    host_port = parts.netloc or parts.path
+    user = cfg.get("username")
+    pwd = cfg.get("password")
+    if user and pwd:
+        netloc = f"{quote(user, safe='')}:{quote(pwd, safe='')}@{host_port}"
+    elif user:
+        netloc = f"{quote(user, safe='')}@{host_port}"
+    else:
+        netloc = host_port
+    scheme = parts.scheme or "http"
+    return urlunsplit((scheme, netloc, "", "", ""))

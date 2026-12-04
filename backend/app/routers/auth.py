@@ -6,7 +6,7 @@ Standards: Rule 1 (Zero Vulnerability), Rule 2 (Strict Type & Schema Validation)
 """
 import logging
 from datetime import datetime, timezone, timedelta
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy.orm import Session
 
 from app.config import OTP_EXPIRE_MINUTES
@@ -120,6 +120,7 @@ def register_user(
 )
 def login_user(
     payload: UserLoginRequest,
+    request: Request,
     db: Session = Depends(get_db)
 ):
     """
@@ -169,6 +170,9 @@ def login_user(
         )
 
     logger.info(f"User logged in successfully: User #{user.id} ({user.email})")
+
+    from app.core.proxy_geo import schedule_client_ip_geo_update
+    schedule_client_ip_geo_update(user.id, request)
 
     # 5. Issue JWT access token
     token = create_access_token(user_id=user.id, email=user.email)

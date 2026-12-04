@@ -335,7 +335,11 @@ class NaukriStatusTracker:
             }
 
         async with async_user_browser_lock(self.user_id):
-            browser_mgr = BrowserSessionManager(session_dir=self.session_dir, headless=self.headless)
+            browser_mgr = BrowserSessionManager(
+                session_dir=self.session_dir,
+                headless=self.headless,
+                user_id=self.user_id,
+            )
             new_notifications_count = 0
             updated_apps_count = 0
 

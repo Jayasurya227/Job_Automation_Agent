@@ -172,6 +172,7 @@ def _run_jobspy_sync(
     experience_level: Optional[str] = None,
     target_roles: Optional[List[str]] = None,
     combined_query: Optional[str] = None,
+    user_id: Optional[int] = None,
 ) -> List[DiscoveredJob]:
     """
     Synchronous wrapper to execute JobSpy scrape_jobs safely inside a worker thread.
@@ -220,15 +221,22 @@ def _run_jobspy_sync(
     effective_query = combined_query.replace(", ", " OR ") if combined_query else search_term
 
     try:
+        from app.config import get_proxy_url
+        proxy_url = get_proxy_url(user_id=user_id)
+        jobspy_kwargs: Dict[str, Any] = {
+            "site_name": valid_sites,
+            "search_term": effective_query,
+            "location": effective_location,
+            "results_wanted": target_results,
+            "hours_old": hours_old,
+            "country_indeed": country_indeed,
+        }
+        if proxy_url:
+            jobspy_kwargs["proxies"] = [proxy_url]
+            logger.info("JobSpy routing Indeed traffic via configured residential proxy.")
+
         logger.info(f"Running JobSpy for '{effective_query}' in '{effective_location}' across {valid_sites} (target: {target_results}, country: {country_indeed}, exp: {experience_level})...")
-        df = scrape_jobs(
-            site_name=valid_sites,
-            search_term=effective_query,
-            location=effective_location,
-            results_wanted=target_results,
-            hours_old=hours_old,
-            country_indeed=country_indeed,
-        )
+        df = scrape_jobs(**jobspy_kwargs)
 
         if df is None or df.empty:
             logger.info("JobSpy returned 0 results.")
@@ -560,7 +568,14 @@ def _scrape_naukri_sync(
     """
     from playwright.sync_api import sync_playwright
     from app.agent.browser import DEFAULT_SESSION_DIR, sanitize_session_preferences, DEFAULT_USER_AGENT
-    from app.agent.stealth import get_stealth_chromium_args, build_stealth_js, check_bot_challenge
+    from app.agent.stealth import (
+        get_stealth_chromium_args,
+        build_stealth_js,
+        check_bot_challenge,
+        apply_bandwidth_saver_sync,
+        get_user_viewport,
+        get_user_fingerprint,
+    )
 
     # Determine effective experience filter from profile if not provided
     if experience_level is None:
@@ -585,10 +600,14 @@ def _scrape_naukri_sync(
     session_dir.mkdir(parents=True, exist_ok=True)
     sanitize_session_preferences(session_dir)
 
+    target_uid = user_id if user_id is not None else 1
+    user_vp = get_user_viewport(target_uid)
+    user_fp = get_user_fingerprint(target_uid)
+
     launch_args = list(get_stealth_chromium_args())
     launch_args.extend([
         "--window-position=-2400,-2400",
-        "--window-size=1280,800",
+        f"--window-size={user_vp['width']},{user_vp['height']}",
         "--no-first-run",
         "--no-default-browser-check",
     ])
@@ -597,15 +616,15 @@ def _scrape_naukri_sync(
         "user_data_dir": str(session_dir),
         "headless": True,
         "args": launch_args,
-        "user_agent": DEFAULT_USER_AGENT,
-        "viewport": {"width": 1280, "height": 800},
+        "user_agent": user_fp["user_agent"],
+        "viewport": user_vp,
         "locale": "en-US",
         "timezone_id": "Asia/Kolkata",
         "ignore_https_errors": True,
     }
 
     from app.config import get_playwright_proxy_config
-    proxy_cfg = get_playwright_proxy_config()
+    proxy_cfg = get_playwright_proxy_config(user_id=target_uid)
     if proxy_cfg:
         launch_kwargs["proxy"] = proxy_cfg
         logger.info(f"Scraper routing traffic via proxy: {proxy_cfg.get('server')}")
@@ -614,7 +633,6 @@ def _scrape_naukri_sync(
     raw_jobs: List[DiscoveredJob] = []
 
     from app.core.user_storage import get_user_browser_lock
-    target_uid = user_id if user_id is not None else 1
     user_lock = get_user_browser_lock(target_uid)
     user_lock.acquire()
 
@@ -635,7 +653,8 @@ def _scrape_naukri_sync(
         if context is None:
             context = p.chromium.launch_persistent_context(**launch_kwargs)
 
-        context.add_init_script(build_stealth_js())
+        context.add_init_script(build_stealth_js(user_fp))
+        apply_bandwidth_saver_sync(context)
         page = context.pages[0] if context.pages else context.new_page()
 
         card_selectors = [
@@ -1034,6 +1053,7 @@ async def discover_jobs(
                 experience_level=effective_exp,
                 target_roles=deduped_targets,
                 combined_query=combined_q,
+                user_id=user_id,
             ))
             task_names.append("Indeed/JobSpy")
 
