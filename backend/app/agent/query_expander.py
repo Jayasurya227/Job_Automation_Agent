@@ -195,3 +195,110 @@ def expand_multiple_roles(roles: List[str]) -> List[RoleCluster]:
 
     return clusters
 
+
+SPELL_CACHE_FILE = CACHE_FILE.parent / "spell_check_cache.json"
+_IN_MEMORY_SPELL_CACHE: Dict[str, Dict[str, Any]] = {}
+_SPELL_SKIP_TOKENS = {"ai", "ml", "qa", "ui", "ux", "hr", "sde", "go", "remote", "hybrid", "onsite", "any", "india"}
+
+
+def _load_spell_cache() -> None:
+    global _IN_MEMORY_SPELL_CACHE
+    if not _IN_MEMORY_SPELL_CACHE and SPELL_CACHE_FILE.exists():
+        try:
+            with open(SPELL_CACHE_FILE, "r", encoding="utf-8") as f:
+                _IN_MEMORY_SPELL_CACHE = json.load(f)
+        except Exception as e:
+            logger.warning(f"Could not load spell check cache: {e}")
+            _IN_MEMORY_SPELL_CACHE = {}
+
+
+def _save_spell_cache() -> None:
+    try:
+        SPELL_CACHE_FILE.parent.mkdir(parents=True, exist_ok=True)
+        with open(SPELL_CACHE_FILE, "w", encoding="utf-8") as f:
+            json.dump(_IN_MEMORY_SPELL_CACHE, f, indent=2)
+    except Exception as e:
+        logger.warning(f"Could not save spell check cache: {e}")
+
+
+def check_preference_spelling(
+    target_roles: List[str],
+    preferred_locations: List[str],
+    model_name: str = DEFAULT_MODEL,
+) -> Dict[str, Any]:
+    """
+    Universal zero-hardcoding dynamic spell-checker for ANY job role (IT or Non-IT)
+    and ANY city/location worldwide using cached Claude Haiku classification.
+    Fails open (returns no typos) if offline or rate-limited so saves are never blocked.
+    """
+    _load_spell_cache()
+
+    candidates: List[Dict[str, str]] = []
+    for field_name, items in [("target_roles", target_roles or []), ("preferred_locations", preferred_locations or [])]:
+        for raw in items:
+            clean = str(raw or "").strip()
+            if not clean or len(clean) <= 2 or clean.lower() in _SPELL_SKIP_TOKENS:
+                continue
+            candidates.append({"field": field_name, "original": clean, "cache_key": f"{field_name}:{clean.lower()}"})
+
+    uncached = []
+    seen_keys = set()
+    for item in candidates:
+        ck = item["cache_key"]
+        if ck not in _IN_MEMORY_SPELL_CACHE and ck not in seen_keys:
+            seen_keys.add(ck)
+            uncached.append({"field": item["field"], "text": item["original"]})
+
+    if uncached:
+        system_instruction = (
+            "You are a universal multi-industry job title and geography spell-checker.\n"
+            "Check each item for genuine spelling mistakes / typos across ALL industries "
+            "(IT, finance, accounting, healthcare, civil/mechanical engineering, HR, sales, marketing, operations, etc.) "
+            "and ALL cities/towns worldwide.\n\n"
+            "Strict rules:\n"
+            "1. Only flag CLEAR spelling typos (e.g. 'Softwer Engineer' -> 'Software Engineer', "
+            "'Acoutant' -> 'Accountant', 'Hydrabad' -> 'Hyderabad', 'Vijyawada' -> 'Vijayawada').\n"
+            "2. NEVER flag valid abbreviations, acronyms, niche skills/titles (MLOps, SDET, GenAI, FinTech), "
+            "or valid regional variants (Bangalore vs Bengaluru, Gurugram vs Gurgaon), or capitalization-only differences.\n"
+            "3. Respond strictly with a JSON object: "
+            "{\"results\": [{\"field\": \"...\", \"text\": \"...\", \"has_typo\": true/false, \"suggested\": \"...\"}]}"
+        )
+        prompt = f"Items to verify:\n{json.dumps(uncached, ensure_ascii=False)}"
+        try:
+            response = execute_with_rate_limit(
+                claude_client.messages.create,
+                model=model_name,
+                max_tokens=400,
+                system=system_instruction,
+                messages=[{"role": "user", "content": prompt}],
+            )
+            parsed = parse_json_object(response_text(response))
+            for entry in (parsed.get("results") or []):
+                f_name = str(entry.get("field") or "").strip()
+                orig = str(entry.get("text") or "").strip()
+                has_typo = bool(entry.get("has_typo"))
+                suggested = str(entry.get("suggested") or "").strip()
+                if not f_name or not orig:
+                    continue
+                if has_typo and suggested and suggested.lower() != orig.lower():
+                    _IN_MEMORY_SPELL_CACHE[f"{f_name}:{orig.lower()}"] = {"has_typo": True, "suggested": suggested}
+                else:
+                    _IN_MEMORY_SPELL_CACHE[f"{f_name}:{orig.lower()}"] = {"has_typo": False, "suggested": orig}
+            _save_spell_cache()
+        except Exception as err:
+            logger.warning(f"Dynamic spell-check skipped due to LLM notice: {err}")
+
+    corrections: List[Dict[str, str]] = []
+    for item in candidates:
+        cached = _IN_MEMORY_SPELL_CACHE.get(item["cache_key"])
+        if cached and cached.get("has_typo") and cached.get("suggested"):
+            suggested = str(cached["suggested"]).strip()
+            if suggested.lower() != item["original"].lower():
+                corrections.append({
+                    "field": item["field"],
+                    "original": item["original"],
+                    "suggested": suggested,
+                })
+
+    return {"has_typos": len(corrections) > 0, "corrections": corrections}
+

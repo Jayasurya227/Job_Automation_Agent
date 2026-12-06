@@ -13,6 +13,7 @@ import json
 import random
 import logging
 import asyncio
+import threading
 import urllib.parse
 from pathlib import Path
 from typing import List, Optional, Dict, Any, Tuple
@@ -162,6 +163,23 @@ def is_title_relevant(job_title: str, target_roles: List[str]) -> bool:
     return False
 
 
+_ENTRY_LEVEL_SENIOR_TITLE_RE = re.compile(
+    r"\b(?:senior|sr\.?|lead|principal|architect|manager|director|head\s+of|staff)\b"
+    r"|\b(?:[5-9]|1\d)\+\s*years?\b",
+    re.IGNORECASE,
+)
+
+
+def is_senior_title_for_entry_level(title: str, experience_level: Optional[str]) -> bool:
+    """
+    Returns True if a job title indicates a senior/leadership role when the candidate
+    explicitly targets entry-level experience ('0-1' or '0').
+    """
+    if experience_level not in ["0-1", "0"]:
+        return False
+    return bool(_ENTRY_LEVEL_SENIOR_TITLE_RE.search(title or ""))
+
+
 def _run_jobspy_sync(
     search_term: str,
     location: str,
@@ -275,16 +293,9 @@ def _run_jobspy_sync(
                 continue
 
             # Entry-level / fresher guard for 0-1 years target
-            if experience_level in ["0-1", "0"]:
-                title_lower = title.lower()
-                senior_markers = [
-                    "senior", "sr.", "sr ", "lead", "principal", "architect",
-                    "manager", "director", "head of", "5+ years", "6+ years",
-                    "7+ years", "8+ years", "10+ years"
-                ]
-                if any(m in title_lower for m in senior_markers):
-                    logger.debug(f"Skipping senior {site} listing: '{title}' at '{company}'")
-                    continue
+            if is_senior_title_for_entry_level(title, experience_level):
+                logger.debug(f"Skipping senior {site} listing: '{title}' at '{company}'")
+                continue
 
             # Format compensation if available
             min_amt = row.get("min_amount")
@@ -342,13 +353,13 @@ def _fetch_naukri_full_description_sync(page, job_url: str, fallback_desc: str =
     2. Upfront Apply Type ('1-Click' vs 'External')
     3. Whether candidate has already applied to this posting
     4. Whether job has expired / closed
-    Uses multi-selector fallbacks and a 12s timeout to prevent stalls.
+    Uses multi-selector fallbacks and a 20s timeout to prevent stalls on slow proxies.
     """
     if not job_url or not job_url.startswith("http"):
         return fallback_desc, "1-Click", False, False
 
     try:
-        page.goto(job_url, wait_until="domcontentloaded", timeout=12000)
+        page.goto(job_url, wait_until="domcontentloaded", timeout=20000)
         time.sleep(random.uniform(0.8, 1.4))
 
         body_text = page.inner_text("body") or ""
@@ -453,30 +464,29 @@ def build_naukri_search_url(
     Handles:
     - Clean slugs for keyword and location.
     - Page 1 vs Page N slug extensions (e.g. `/{slug}` vs `/{slug}-{page_number}`).
-    - Dynamic query parameters: combined expanded keywords (k=...), freshness, experience filters, pageNo.
+    - Dynamic query parameters: jobAge freshness, experience filters, pageNo.
     - 0% Hardcoding; adapts dynamically to any role, location, or page.
     """
-    clean_keyword = re.sub(r"[^a-zA-Z0-9\s]", "", search_term).strip().replace(" ", "-").lower()
-    clean_loc = re.sub(r"[^a-zA-Z0-9\s]", "", location).strip().replace(" ", "-").lower()
-    
+    clean_keyword = re.sub(r"-+", "-", re.sub(r"[^a-zA-Z0-9\s]", "", search_term).strip().replace(" ", "-").lower()).strip("-")
+    clean_loc = re.sub(r"-+", "-", re.sub(r"[^a-zA-Z0-9\s]", "", location).strip().replace(" ", "-").lower()).strip("-")
+
     if clean_loc in ["remote", "hybrid", "india", ""]:
         base_slug = f"{clean_keyword}-jobs"
     else:
         base_slug = f"{clean_keyword}-jobs-in-{clean_loc}"
-        
+
     if page_number > 1:
         base_url = f"https://www.naukri.com/{base_slug}-{page_number}"
     else:
         base_url = f"https://www.naukri.com/{base_slug}"
 
+    # Omit `k=` here: Naukri redirects multi-keyword `?k=...` URLs into a bare SEO slug
+    # and strips `jobAge` + `experience` query filters during the redirect.
     params = []
-    if combined_query and combined_query.strip():
-        encoded_k = urllib.parse.quote(combined_query.strip())
-        params.append(f"k={encoded_k}")
 
-    # Respect user freshness settings (0 = Any Time, >0 = specific days)
+    # Respect user freshness settings (0 = Any Time, >0 = specific days via Naukri's `jobAge`)
     if freshness_days is not None and int(freshness_days) > 0:
-        params.append(f"freshness={int(freshness_days)}")
+        params.append(f"jobAge={int(freshness_days)}")
 
     if experience_level == "0-1":
         params.extend(["experience=0", "experience=1"])
@@ -492,6 +502,48 @@ def build_naukri_search_url(
 
     query_str = f"?{'&'.join(params)}" if params else ""
     return f"{base_url}{query_str}"
+
+
+def is_date_within_freshness(date_text: str, freshness_days: Optional[int]) -> bool:
+    """
+    Returns True if a job card's posted-age label falls within `freshness_days`.
+    Acts as a strict Python-side guard alongside Naukri's `jobAge` URL parameter.
+    """
+    if freshness_days is None or int(freshness_days) <= 0:
+        return True
+
+    limit_days = int(freshness_days)
+    txt = (date_text or "").strip().lower()
+    if not txt:
+        return True
+
+    sub_day_markers = ("just now", "few hours", "today", "hour ago", "hours ago", "hr ago", "hrs ago", "min ago", "mins ago", "minute", "past 24 hours")
+    if any(marker in txt for marker in sub_day_markers):
+        return True
+
+    day_match = re.search(r"\b(\d+)\s*(\+)?\s*days?\s*ago\b", txt)
+    if day_match:
+        days = int(day_match.group(1))
+        has_plus = bool(day_match.group(2))
+        return False if (has_plus and days >= limit_days) else days <= limit_days
+
+    week_match = re.search(r"\b(\d+)\s*(\+)?\s*weeks?\s*ago\b", txt)
+    if week_match:
+        weeks = int(week_match.group(1))
+        days = weeks * 7
+        has_plus = bool(week_match.group(2))
+        return False if (has_plus and days >= limit_days) else days <= limit_days
+    if "week ago" in txt:
+        return 7 <= limit_days
+
+    month_match = re.search(r"\b(\d+)\s*(\+)?\s*months?\s*ago\b", txt)
+    if month_match or "month ago" in txt or "year ago" in txt or "years ago" in txt:
+        if month_match:
+            days = int(month_match.group(1)) * 30
+            return False if (month_match.group(2) and days >= limit_days) else days <= limit_days
+        return False
+
+    return True
 
 
 def check_naukri_end_of_pages(page, raw_cards_count: int) -> Tuple[bool, str]:
@@ -558,6 +610,7 @@ def _scrape_naukri_sync(
     combined_query: Optional[str] = None,
     max_pages: int = 5,
     user_id: Optional[int] = None,
+    deduplicate: bool = True,
 ) -> List[DiscoveredJob]:
     """
     Production-Standard Synchronous Stealth Scraper for Naukri.com scoped to user_id.
@@ -572,7 +625,6 @@ def _scrape_naukri_sync(
         get_stealth_chromium_args,
         build_stealth_js,
         check_bot_challenge,
-        apply_bandwidth_saver_sync,
         get_user_viewport,
         get_user_fingerprint,
     )
@@ -610,6 +662,9 @@ def _scrape_naukri_sync(
         f"--window-size={user_vp['width']},{user_vp['height']}",
         "--no-first-run",
         "--no-default-browser-check",
+        # Disable images natively in Blink so proxy bandwidth stays low without
+        # Playwright context.route("**/*", ...) stalling Naukri's Akamai/SPA load.
+        "--blink-settings=imagesEnabled=false",
     ])
 
     launch_kwargs: Dict[str, Any] = {
@@ -654,7 +709,6 @@ def _scrape_naukri_sync(
             context = p.chromium.launch_persistent_context(**launch_kwargs)
 
         context.add_init_script(build_stealth_js(user_fp))
-        apply_bandwidth_saver_sync(context)
         page = context.pages[0] if context.pages else context.new_page()
 
         card_selectors = [
@@ -692,11 +746,18 @@ def _scrape_naukri_sync(
                 logger.warning(f"Could not reach Naukri page {page_no}: {goto_err}")
                 break
 
+            # Wait explicitly for Naukri React hydration (cards or empty banner) before scrolling
+            hydration_selector = ", ".join(card_selectors + [".no-result", ".zero-results", ".no-tuple", ".empty-state"])
+            try:
+                page.wait_for_selector(hydration_selector, timeout=7000)
+            except Exception:
+                pass
+
             # Human-like pause and lazy-load scroll
-            time.sleep(random.uniform(1.8, 2.8))
+            time.sleep(random.uniform(1.0, 1.8))
             for _ in range(2):
                 page.mouse.wheel(0, 650)
-                time.sleep(random.uniform(0.7, 1.2))
+                time.sleep(random.uniform(0.5, 0.9))
 
             # Check bot challenge
             challenge = check_bot_challenge(page)
@@ -760,6 +821,9 @@ def _scrape_naukri_sync(
                         card.query_selector(".tuple-sub-title")
                     )
                     date_posted = date_elem.inner_text().strip() if date_elem else "Past 24 Hours"
+                    if not is_date_within_freshness(date_posted, freshness_days):
+                        logger.debug(f"Skipping stale Naukri card '{title}' posted '{date_posted}' (limit={freshness_days}d)")
+                        continue
 
                     exp_elem = (
                         card.query_selector(".exp-wrap") or
@@ -767,6 +831,10 @@ def _scrape_naukri_sync(
                         card.query_selector(".experience")
                     )
                     card_exp = exp_elem.inner_text().strip() if exp_elem else ""
+
+                    if is_senior_title_for_entry_level(title, experience_level):
+                        logger.debug(f"Skipping senior Naukri title '{title}' for entry-level target ({experience_level})")
+                        continue
 
                     if experience_level in ["0-1", "0"] and card_exp:
                         senior_match = re.search(r"\b([3-9]|\d{2})\s*-\s*\d+\s*(?:Yrs|Years?)", card_exp, re.IGNORECASE)
@@ -811,18 +879,24 @@ def _scrape_naukri_sync(
                 time.sleep(random.uniform(2.0, 3.2))
 
         # Step 1: Filter out duplicates against SQLite so we only deep-fetch brand new jobs
-        db = SessionLocal()
-        fresh_jobs = []
-        try:
-            for j in raw_jobs:
-                if not job_exists(db, job_url=j.job_url, title=j.title, company=j.company, user_id=target_uid):
-                    fresh_jobs.append(j)
-                else:
-                    logger.debug(f"Skipping known job: {j.title} at {j.company}")
-        finally:
-            db.close()
+        if deduplicate:
+            db = SessionLocal()
+            fresh_jobs = []
+            try:
+                for j in raw_jobs:
+                    if not job_exists(db, job_url=j.job_url, title=j.title, company=j.company, user_id=target_uid):
+                        fresh_jobs.append(j)
+                    else:
+                        logger.debug(f"Skipping known job: {j.title} at {j.company}")
+            finally:
+                db.close()
 
-        jobs_to_process = fresh_jobs[:results_wanted] if fresh_jobs else raw_jobs[:results_wanted]
+            jobs_to_process = fresh_jobs[:results_wanted]
+            if not jobs_to_process:
+                logger.info("All collected Naukri listings already exist in DB. Skipping redundant deep JD extraction.")
+                return []
+        else:
+            jobs_to_process = raw_jobs[:results_wanted]
 
         # Step 2: Deep Extraction - Visit each fresh job page to pull 100% full official description
         logger.info(f"Initiating deep full-page JD extraction for {len(jobs_to_process)} fresh jobs...")
@@ -899,6 +973,7 @@ async def scrape_naukri_playwright(
     combined_query: Optional[str] = None,
     max_pages: int = 5,
     user_id: Optional[int] = None,
+    deduplicate: bool = True,
 ) -> List[DiscoveredJob]:
     """
     Async interface for the Naukri stealth scraper scoped to user_id.
@@ -916,7 +991,93 @@ async def scrape_naukri_playwright(
         combined_query=combined_query,
         max_pages=max_pages,
         user_id=user_id,
+        deduplicate=deduplicate,
     )
+
+
+_user_rotation_lock = threading.Lock()
+_user_rotation_steps: Dict[int, int] = {}
+
+
+def build_interleaved_search_pairs(roles: List[str], locations: List[str]) -> List[Tuple[str, str]]:
+    """
+    Builds a balanced, deduplicated list of all (role, location) pairs for any
+    number of roles (N >= 1) and locations (M >= 1).
+    Uses staggered diagonal shifts so consecutive pairs vary both role and city
+    whenever possible without omitting any combination.
+    """
+    clean_roles: List[str] = []
+    seen_roles = set()
+    for r in roles or []:
+        r_clean = (r or "").strip()
+        if r_clean and r_clean.lower() not in seen_roles:
+            seen_roles.add(r_clean.lower())
+            clean_roles.append(r_clean)
+
+    clean_locs: List[str] = []
+    seen_locs = set()
+    for loc in locations or []:
+        l_clean = (loc or "").strip()
+        if l_clean and l_clean.lower() not in seen_locs:
+            seen_locs.add(l_clean.lower())
+            clean_locs.append(l_clean)
+
+    if not clean_roles or not clean_locs:
+        return []
+
+    n_roles = len(clean_roles)
+    n_locs = len(clean_locs)
+    pairs: List[Tuple[str, str]] = []
+    for shift in range(n_locs):
+        for role_idx in range(n_roles):
+            loc_idx = (role_idx + shift) % n_locs
+            pairs.append((clean_roles[role_idx], clean_locs[loc_idx]))
+    return pairs
+
+
+def filter_search_locations(locations: List[str]) -> List[str]:
+    """
+    Normalizes locations, prioritizing metropolitan hubs over work-mode labels
+    unless only work-mode labels (e.g. Remote) were provided.
+    """
+    cleaned = [loc.strip() for loc in (locations or []) if loc and loc.strip()]
+    real_cities = [l for l in cleaned if l.lower() not in ["hybrid", "remote", "onsite", "any"]]
+    return real_cities if real_cities else cleaned
+
+
+def select_rotating_search_pairs(
+    roles: List[str],
+    locations: List[str],
+    max_pairs: int = 2,
+    rotation_step: Optional[int] = None,
+    user_id: Optional[int] = None,
+) -> List[Tuple[str, str]]:
+    """
+    Dynamically selects up to `max_pairs` (role, location) pairs while rotating
+    fairly across every combination selected by the user across runs/slots.
+    - When total combinations <= max_pairs (e.g. 1x1, 1x2, 2x1), returns all unique pairs.
+    - When `rotation_step` is passed (e.g. Auto-Pilot slot_id - 1), selection is deterministic.
+    - Otherwise advances a per-user round-robin step for sequential manual runs.
+    """
+    all_pairs = build_interleaved_search_pairs(roles, locations)
+    total = len(all_pairs)
+    if total == 0:
+        return []
+
+    batch_size = min(max(1, max_pairs), total)
+    if total <= batch_size:
+        return all_pairs
+
+    if rotation_step is not None:
+        step_idx = max(0, int(rotation_step))
+    else:
+        uid = int(user_id) if user_id is not None else 0
+        with _user_rotation_lock:
+            step_idx = _user_rotation_steps.get(uid, 0)
+            _user_rotation_steps[uid] = step_idx + 1
+
+    start_idx = (step_idx * batch_size) % total
+    return [all_pairs[(start_idx + offset) % total] for offset in range(batch_size)]
 
 
 async def discover_jobs(
@@ -930,6 +1091,8 @@ async def discover_jobs(
     experience_level: Optional[str] = None,
     deduplicate: bool = True,
     user_id: Optional[int] = None,
+    rotation_step: Optional[int] = None,
+    max_pairs_per_run: int = 2,
 ) -> List[DiscoveredJob]:
     """
     High-level orchestrator for job discovery across multiple portals scoped to user_id.
@@ -944,7 +1107,7 @@ async def discover_jobs(
     saved_exp = prefs.get("experience_level", "0-1")
     effective_exp = experience_level if experience_level is not None else saved_exp
 
-    # 1. Determine roles to search dynamically based on saved preferences
+    # 1. Determine roles to search dynamically based on saved preferences (no arbitrary truncation)
     if search_terms and len(search_terms) > 0:
         roles_to_search = [r.strip() for r in search_terms if r and r.strip()]
     elif search_term and search_term.strip():
@@ -957,26 +1120,6 @@ async def discover_jobs(
     else:
         roles_to_search = ["Junior AI Engineer"]
 
-    # Cap to top 3 roles per discovery cycle for bot safety & human pacing
-    roles_to_search = roles_to_search[:3]
-
-    # Dynamic Universal Query Expansion & Domain Clustering (Step 2 Hybrid Upgrade)
-    clusters = expand_multiple_roles(roles_to_search)
-    all_expanded_targets = []
-    cluster_by_role = {}
-    for c in clusters:
-        all_expanded_targets.append(c.primary_role)
-        all_expanded_targets.extend(c.search_synonyms)
-        cluster_by_role[c.primary_role.lower()] = c
-
-    # Deduplicate expanded targets preserving order
-    seen_expanded = set()
-    deduped_targets = []
-    for t in all_expanded_targets:
-        if t.lower() not in seen_expanded:
-            seen_expanded.add(t.lower())
-            deduped_targets.append(t)
-
     # 2. Determine locations to search dynamically based on saved preferences
     if locations and len(locations) > 0:
         locs_to_search = [l.strip() for l in locations if l and l.strip()]
@@ -986,25 +1129,48 @@ async def discover_jobs(
         else:
             locs_to_search = [location.strip()]
     elif preferred_locs:
-        # Take up to top 2 active preferred locations (e.g. Hyderabad, Bengaluru)
         locs_to_search = [l.strip() for l in preferred_locs if l and l.strip()]
     else:
         locs_to_search = ["Hyderabad"]
 
-    # Prioritize real metropolitan hubs over work modes like "Hybrid" or "Remote"
-    real_cities = [l for l in locs_to_search if l.lower() not in ["hybrid", "remote", "onsite", "any"]]
-    if real_cities:
-        locs_to_search = real_cities[:2]
-    else:
-        locs_to_search = locs_to_search[:2]
+    # Prioritize real metropolitan hubs over work-mode labels unless only work modes were selected
+    locs_to_search = filter_search_locations(locs_to_search) or ["Hyderabad"]
 
     portal_list = portals or ["naukri"]
     effective_freshness = freshness_days if freshness_days is not None else saved_freshness
 
-    # Generate balanced search pairs (e.g. (Role, Location)) capped to top 2 queries for high speed
-    search_pairs = [(r, l) for r in roles_to_search for l in locs_to_search]
-    if len(search_pairs) > 2:
-        search_pairs = search_pairs[:2]
+    # Rotate dynamically across ALL user-selected (Role, Location) pairs while keeping
+    # per-run execution bounded to `max_pairs_per_run` (default 2) for Akamai safety.
+    search_pairs = select_rotating_search_pairs(
+        roles=roles_to_search,
+        locations=locs_to_search,
+        max_pairs=max_pairs_per_run,
+        rotation_step=rotation_step,
+        user_id=user_id,
+    )
+
+    # Expand only the roles active in this run's rotated slice to avoid wasted LLM calls
+    active_roles_for_run: List[str] = []
+    seen_active = set()
+    for role_name, _ in search_pairs:
+        if role_name.lower() not in seen_active:
+            seen_active.add(role_name.lower())
+            active_roles_for_run.append(role_name)
+
+    clusters = expand_multiple_roles(active_roles_for_run or roles_to_search)
+    all_expanded_targets = []
+    cluster_by_role = {}
+    for c in clusters:
+        all_expanded_targets.append(c.primary_role)
+        all_expanded_targets.extend(c.search_synonyms)
+        cluster_by_role[c.primary_role.lower()] = c
+
+    seen_expanded = set()
+    deduped_targets = []
+    for t in all_expanded_targets:
+        if t.lower() not in seen_expanded:
+            seen_expanded.add(t.lower())
+            deduped_targets.append(t)
 
     # Guarantee healthy volume per query (15-20 jobs) rather than dividing down to crumbs
     per_query_results = max(15, results_per_portal)
@@ -1069,6 +1235,7 @@ async def discover_jobs(
                 combined_query=combined_q,
                 max_pages=5,
                 user_id=user_id,
+                deduplicate=deduplicate,
             ))
             task_names.append("Naukri")
 

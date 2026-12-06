@@ -385,25 +385,30 @@ class AutoPilotScheduler:
                         logger.info(f"Daily safety quota reached for User {user_id} ({state['daily_applications_count']}/{max_daily}). Auto-apply paused for today.")
                         emit_event(f"autopilot:{user_id}", "quota_reached", {"user_id": user_id, "applied_today": state["daily_applications_count"], "max_daily": max_daily})
 
-                    # 4. Step 2: Discover fresh listings for Naukri (Dynamic Slot Rotation)
+                    # 4. Step 2: Discover fresh listings for Naukri (Dynamic Slot Role + Location Rotation)
+                    from app.agent.scraper import filter_search_locations, select_rotating_search_pairs
                     slot_id = timeline_slot.get("slot_id") or 1
-                    if target_roles and slot_id > 0:
-                        slot_idx = (slot_id - 1) % len(target_roles)
-                        rotated_roles = [target_roles[slot_idx]] + [r for i, r in enumerate(target_roles) if i != slot_idx]
-                    else:
-                        rotated_roles = target_roles
+                    rotation_step = max(0, slot_id - 1)
+                    effective_locs = filter_search_locations(locations)
+                    active_pairs = select_rotating_search_pairs(
+                        roles=target_roles,
+                        locations=effective_locs,
+                        max_pairs=2,
+                        rotation_step=rotation_step,
+                        user_id=user_id,
+                    )
+                    pairs_summary = ", ".join([f"{r}@{l}" for r, l in active_pairs]) if active_pairs else "default"
+                    search_term = active_pairs[0][0] if active_pairs else (target_roles[0] if target_roles else "AI Engineer")
+                    search_loc = active_pairs[0][1] if active_pairs else (locations[0] if locations else "Hyderabad")
 
-                    search_term = rotated_roles[0] if rotated_roles else "AI Engineer"
-                    search_loc = locations[0] if locations else "Hyderabad"
-
-                    logger.info(f"🔄 [User {user_id}] Slot #{slot_id} Domain Rotation: Priority role '{search_term}'...")
+                    logger.info(f"🔄 [User {user_id}] Slot #{slot_id} Dynamic Rotation: [{pairs_summary}]...")
 
                     exp_level = getattr(prefs, 'experience_level', '0-1')
                     report = await discover_and_ingest(
                         search_term=search_term,
-                        search_terms=rotated_roles[:3] if rotated_roles else None,
+                        search_terms=target_roles or None,
                         location=search_loc,
-                        locations=locations[:2] if locations else None,
+                        locations=locations or None,
                         portals=["naukri"],
                         results_wanted=20,
                         freshness_days=freshness,
@@ -411,6 +416,7 @@ class AutoPilotScheduler:
                         min_match_score=READY_MATCH_THRESHOLD,
                         max_jobs_to_process=None,
                         user_id=user_id,
+                        rotation_step=rotation_step,
                     )
 
                     # 5. Sync application counts after discovery run

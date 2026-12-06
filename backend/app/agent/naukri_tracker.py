@@ -352,7 +352,7 @@ class NaukriStatusTracker:
                     logger.info(f"User {self.user_id}: Navigating to {target_url}")
                     
                     try:
-                        await page.goto(target_url, wait_until="domcontentloaded", timeout=25000)
+                        await page.goto(target_url, wait_until="domcontentloaded", timeout=35000)
                         await asyncio.sleep(3.0) # Pacing to let dynamic React tuples render
                     except Exception as e:
                         logger.warning(f"Initial page navigation timed out, continuing: {e}")

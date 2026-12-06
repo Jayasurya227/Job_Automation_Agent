@@ -3,9 +3,33 @@ Module: profile.py
 Purpose: Pydantic Schema for Candidate Master Profile.
 Standards: Rule 1 (Type-Safety), Rule 2 (Input Validation), Rule 3 (Concise & Accurate).
 """
-from typing import List, Optional, Union
+from typing import List, Optional, Union, Any
 from pydantic import BaseModel, Field, field_validator
 import re
+
+MAX_TARGET_PREFERENCES = 3
+
+
+def _validate_max_preferences_list(value: Any, field_label: str, max_items: int = MAX_TARGET_PREFERENCES) -> List[str]:
+    """Normalizes string preference lists and enforces an anti-bot max item cap."""
+    if value is None:
+        return []
+    if not isinstance(value, list):
+        raise ValueError(f"{field_label} must be a list.")
+
+    cleaned: List[str] = []
+    seen = set()
+    for item in value:
+        text = str(item or "").strip()
+        if text and text.lower() not in seen:
+            seen.add(text.lower())
+            cleaned.append(text)
+
+    if len(cleaned) > max_items:
+        raise ValueError(
+            f"{field_label} cannot exceed {max_items} due to Naukri security and account safety rules."
+        )
+    return cleaned
 
 class PersonalInfo(BaseModel):
     name: str = Field(default="Candidate", description="Candidate full legal name")
@@ -17,8 +41,8 @@ class PersonalInfo(BaseModel):
     portfolio_url: Optional[str] = Field(default="", description="Personal website or portfolio URL")
 
 class Preferences(BaseModel):
-    target_roles: List[str] = Field(default_factory=list, description="Target job titles (e.g. Junior AI Engineer)")
-    preferred_locations: List[str] = Field(default_factory=list, description="Cities or Remote preferences")
+    target_roles: List[str] = Field(default_factory=list, description="Target job titles (Max 3 for Naukri bot safety)")
+    preferred_locations: List[str] = Field(default_factory=list, description="Cities or Remote preferences (Max 3 for Naukri bot safety)")
     work_modes: List[str] = Field(default_factory=lambda: ["Remote", "Hybrid"], description="Work styles")
     min_expected_salary: Optional[str] = Field(default="", description="Expected CTC / salary range")
     notice_period_days: int = Field(default=0, description="Notice period in days (0 = Immediate joiner)")
@@ -30,6 +54,16 @@ class Preferences(BaseModel):
     autopilot_max_daily_apps: int = Field(default=7, ge=1, le=50, description="Max applications per day (Safe limit: 1-50 for Naukri safety)")
     autopilot_run_hour: int = Field(default=11, ge=0, le=23, description="Hour of day to run during office hours (e.g. 11 = 11:00 AM)")
     autopilot_run_minute: int = Field(default=0, ge=0, le=59, description="Minute of hour to run (e.g. 0)")
+
+    @field_validator("target_roles", mode="before")
+    @classmethod
+    def validate_target_roles_limit(cls, v):
+        return _validate_max_preferences_list(v, "Target Job Roles")
+
+    @field_validator("preferred_locations", mode="before")
+    @classmethod
+    def validate_preferred_locations_limit(cls, v):
+        return _validate_max_preferences_list(v, "Preferred Job Locations")
 
     @field_validator("autopilot_max_daily_apps", mode="before")
     @classmethod
@@ -130,3 +164,9 @@ class CandidateProfile(BaseModel):
     projects: List[Project] = Field(default_factory=list)
     education: List[Education] = Field(default_factory=list)
     application_answers: ApplicationAnswers = Field(default_factory=ApplicationAnswers)
+
+
+class SpellCheckRequest(BaseModel):
+    """Payload to validate spelling of target job roles and locations dynamically."""
+    target_roles: List[str] = Field(default_factory=list)
+    preferred_locations: List[str] = Field(default_factory=list)

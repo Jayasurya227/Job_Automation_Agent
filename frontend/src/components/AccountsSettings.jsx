@@ -303,7 +303,7 @@ export default function AccountsSettings({ notify }) {
             Portal Accounts &amp; Session Manager
           </h1>
           <span className="badge badge-indigo" style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', flexShrink: 0 }}>
-            <Shield size={11} /> 100% Local Storage
+            <Shield size={11} /> Isolated User Vault
           </span>
         </div>
         <p className="portal-page-subtitle">
@@ -315,7 +315,7 @@ export default function AccountsSettings({ notify }) {
       <div className="portal-security-banner">
         <Shield size={20} color="var(--primary-light)" style={{ flexShrink: 0, marginTop: '2px' }} />
         <div>
-          <strong style={{ color: 'var(--text-main)' }}>Zero-Password Persistent Sessions:</strong> Passwords are never permanently stored. Real authenticated browser profiles and cookies are kept strictly in isolated local vaults on your disk (<code>backend/data/users/&#123;id&#125;/browser_session/</code>).
+          <strong style={{ color: 'var(--text-main)' }}>Zero-Password Persistent Sessions:</strong> Passwords are never permanently stored. Real authenticated browser profiles and cookies are kept strictly in an isolated per-user session vault.
         </div>
       </div>
 
@@ -481,7 +481,7 @@ export default function AccountsSettings({ notify }) {
               </div>
 
               <span className="portal-path-indicator">
-                Vault: <code>{currentUserId ? `backend/data/users/${currentUserId}/browser_session/` : 'backend/data/browser_session/'}</code>
+                Session Vault: <code>{currentUserId ? `Isolated User #${currentUserId} Vault` : 'Isolated Session Vault'}</code>
               </span>
             </div>
           </div>

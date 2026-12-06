@@ -496,6 +496,7 @@ async def discover_and_ingest(
     min_match_score: int = READY_MATCH_THRESHOLD,
     max_jobs_to_process: Optional[int] = None,
     user_id: Optional[int] = None,
+    rotation_step: Optional[int] = None,
 ) -> IngestionReport:
     """
     End-to-end autonomous discovery and ingestion pipeline.
@@ -523,24 +524,24 @@ async def discover_and_ingest(
         exp_label = exp_labels.get(eff_exp, eff_exp)
 
         if search_terms and len(search_terms) > 0:
-            term_str = ", ".join(search_terms[:3])
+            term_str = ", ".join(search_terms)
         elif search_term and search_term.strip():
             term_str = search_term.strip()
         else:
             try:
                 saved = prefs.get("target_roles", [])
-                term_str = ", ".join(saved[:3]) if saved else "AI Engineer / Python"
+                term_str = ", ".join(saved) if saved else "AI Engineer / Python"
             except Exception:
                 term_str = "AI Engineer / Python"
 
         if locations and len(locations) > 0:
-            loc_str = ", ".join(locations[:2])
+            loc_str = ", ".join(locations)
         elif location and location.strip():
             loc_str = location.strip()
         else:
             try:
                 saved_locs = prefs.get("preferred_locations", [])
-                loc_str = ", ".join(saved_locs[:2]) if saved_locs else "Hyderabad"
+                loc_str = ", ".join(saved_locs) if saved_locs else "Hyderabad"
             except Exception:
                 loc_str = "Hyderabad"
 
@@ -572,6 +573,7 @@ async def discover_and_ingest(
             experience_level=eff_exp,
             deduplicate=True,
             user_id=user_id,
+            rotation_step=rotation_step,
         )
 
         disc_payload = {

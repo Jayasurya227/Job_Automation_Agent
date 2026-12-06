@@ -504,7 +504,7 @@ export default function AuthPage({ onLogin }) {
         {/* Security watermark footer */}
         <div className="auth-security-footer" style={{ marginTop: '12px', textAlign: 'center', fontSize: '12px', color: '#527853', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px', fontWeight: 600 }}>
           <ShieldCheck size={14} color="#4a6c27" />
-          <span>100% Local Device Storage • Zero Cloud Tracking</span>
+          <span>Isolated Per-User Vault • Zero Third-Party Tracking</span>
         </div>
       </div>
 

@@ -107,7 +107,7 @@ export default function DiscoveryModal({ isOpen, onClose, profile, onDiscoveryCo
       } else if (location && location.trim()) {
         locationsToUse = [location.trim()];
       } else {
-        locationsToUse = preferredLocs.slice(0, 2);
+        locationsToUse = preferredLocs.slice(0, 3);
       }
 
       const result = await api.discoverJobs({
@@ -304,20 +304,20 @@ export default function DiscoveryModal({ isOpen, onClose, profile, onDiscoveryCo
                   <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', marginBottom: '8px' }}>
                     <button
                       type="button"
-                      onClick={() => setLocation(preferredLocs.slice(0, 2).join(', '))}
+                      onClick={() => setLocation(preferredLocs.slice(0, 3).join(', '))}
                       style={{
                         padding: '4px 10px',
                         fontSize: '0.72rem',
                         fontWeight: 700,
                         borderRadius: '9999px',
-                        border: location === preferredLocs.slice(0, 2).join(', ') ? '1.5px solid #2d6a4f' : '1px solid rgba(255, 255, 255, 0.9)',
-                        background: location === preferredLocs.slice(0, 2).join(', ') ? 'rgba(45, 106, 79, 0.20)' : 'rgba(255, 255, 255, 0.70)',
-                        color: location === preferredLocs.slice(0, 2).join(', ') ? '#1b4332' : 'var(--text-secondary)',
+                        border: location === preferredLocs.slice(0, 3).join(', ') ? '1.5px solid #2d6a4f' : '1px solid rgba(255, 255, 255, 0.9)',
+                        background: location === preferredLocs.slice(0, 3).join(', ') ? 'rgba(45, 106, 79, 0.20)' : 'rgba(255, 255, 255, 0.70)',
+                        color: location === preferredLocs.slice(0, 3).join(', ') ? '#1b4332' : 'var(--text-secondary)',
                         cursor: 'pointer',
                         transition: 'all 0.2s',
                       }}
                     >
-                      ✨ Top Saved ({preferredLocs.slice(0, 2).length})
+                      ✨ Top Saved ({preferredLocs.slice(0, 3).length})
                     </button>
                     {preferredLocs.slice(0, 4).map(loc => (
                       <button

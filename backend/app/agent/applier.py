@@ -31,7 +31,6 @@ try:
         get_user_viewport,
         HumanInteractionEngine,
         check_bot_challenge,
-        apply_bandwidth_saver_sync,
     )
 except ImportError:
     from ..config import DATA_DIR, OUTPUT_DIR
@@ -46,7 +45,6 @@ except ImportError:
         get_user_viewport,
         HumanInteractionEngine,
         check_bot_challenge,
-        apply_bandwidth_saver_sync,
     )
 
 logger = logging.getLogger("applier")
@@ -483,8 +481,17 @@ class EasyApplyFiller:
 
         logger.info(f"[{tid}] Navigating to live Naukri posting: {target_url}")
         try:
-            page.goto(target_url, timeout=35000, wait_until="load")
-            page.wait_for_timeout(random.randint(2500, 3500))
+            page.goto(target_url, timeout=35000, wait_until="domcontentloaded")
+            try:
+                page.wait_for_selector(
+                    "#apply-button, .apply-button, button:has-text('Apply'), "
+                    ".already-applied, button:has-text('Already Applied'), "
+                    "button:has-text('Apply on company site'), .company-site-button, #login_Layer",
+                    timeout=10000,
+                )
+            except Exception:
+                pass
+            page.wait_for_timeout(random.randint(1800, 2800))
         except Exception as nav_err:
             logger.error(f"[{tid}] Failed to reach Naukri listing: {nav_err}")
             context.close()
@@ -1368,8 +1375,7 @@ class EasyApplyFiller:
                 context = p.chromium.launch_persistent_context(**launch_kwargs)
 
             context.add_init_script(build_stealth_js(user_fp))
-            if self.headless:
-                apply_bandwidth_saver_sync(context)
+            # Skip Playwright context.route("**/*", ...) so Akamai/SPA apply & confirmation pages load cleanly.
             page = context.pages[0] if context.pages else context.new_page()
 
             # Specialized handler for live Naukri applications

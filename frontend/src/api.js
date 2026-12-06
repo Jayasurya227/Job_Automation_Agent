@@ -225,6 +225,11 @@ export const api = {
     body: JSON.stringify(profileData),
   }),
 
+  spellCheckPreferences: (targetRoles = [], preferredLocations = []) => request('/api/profile/spell-check', {
+    method: 'POST',
+    body: JSON.stringify({ target_roles: targetRoles, preferred_locations: preferredLocations }),
+  }),
+
   uploadResume: async (file) => {
     const formData = new FormData();
     formData.append('file', file);

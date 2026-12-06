@@ -624,5 +624,171 @@ def test_proxy_geo_resolution_and_provider_sticky_formatting(tmp_path):
         assert "_country-in_city-hyderabad_session-u7_" in pw_cfg["password"]
 
 
+def test_naukri_url_uses_job_age_and_freshness_date_guard():
+    """Verify build_naukri_search_url preserves jobAge/experience without ?k= and stale cards are filtered."""
+    from app.agent.scraper import build_naukri_search_url, is_date_within_freshness
+
+    url = build_naukri_search_url(
+        search_term="AI Engineer",
+        location="Bengaluru",
+        page_number=1,
+        combined_query="AI Engineer, ML Engineer",
+        freshness_days=1,
+        experience_level="0-1",
+    )
+    assert url == "https://www.naukri.com/ai-engineer-jobs-in-bengaluru?jobAge=1&experience=0&experience=1"
+    assert "k=" not in url
+    assert "freshness=" not in url
+
+    assert is_date_within_freshness("1 Day Ago", 1) is True
+    assert is_date_within_freshness("Just Now", 1) is True
+    assert is_date_within_freshness("4 Hours Ago", 1) is True
+    assert is_date_within_freshness("3 Days Ago", 1) is False
+    assert is_date_within_freshness("3+ Weeks Ago", 1) is False
+    assert is_date_within_freshness("30+ Days Ago", 7) is False
+    assert is_date_within_freshness("3 Days Ago", 3) is True
+    assert is_date_within_freshness("3+ Weeks Ago", 0) is True
+
+
+def test_dynamic_role_and_location_pair_rotation():
+    """Verify 1x1, 1x3, 3x1, 2x3, 3x3 dynamic rotation covers all roles and cities without drops."""
+    from app.agent.scraper import (
+        build_interleaved_search_pairs,
+        filter_search_locations,
+        select_rotating_search_pairs,
+        _user_rotation_steps,
+    )
+
+    # 1. 1x1 returns single pair without duplicates
+    assert select_rotating_search_pairs(["AI Engineer"], ["Hyderabad"], max_pairs=2, rotation_step=0) == [
+        ("AI Engineer", "Hyderabad")
+    ]
+
+    # 2. 1x3 covers all 3 cities across 2 steps
+    s0 = select_rotating_search_pairs(["AI Engineer"], ["Hyderabad", "Bengaluru", "Chennai"], max_pairs=2, rotation_step=0)
+    s1 = select_rotating_search_pairs(["AI Engineer"], ["Hyderabad", "Bengaluru", "Chennai"], max_pairs=2, rotation_step=1)
+    assert len(s0) == 2 and len(s1) == 2
+    assert {loc for _, loc in (s0 + s1)} == {"Hyderabad", "Bengaluru", "Chennai"}
+
+    # 3. 3x1 covers all 3 roles across 2 steps
+    r0 = select_rotating_search_pairs(["R1", "R2", "R3"], ["Chennai"], max_pairs=2, rotation_step=0)
+    r1 = select_rotating_search_pairs(["R1", "R2", "R3"], ["Chennai"], max_pairs=2, rotation_step=1)
+    assert {role for role, _ in (r0 + r1)} == {"R1", "R2", "R3"}
+
+    # 4. 2x3 covers ALL 6 combinations in 3 slots (including Chennai and AI Engineer)
+    roles_2 = ["AI ML Engineer", "AI Engineer"]
+    locs_3 = ["Hyderabad", "Bengaluru", "Chennai"]
+    covered_2x3 = []
+    for step in range(3):
+        batch = select_rotating_search_pairs(roles_2, locs_3, max_pairs=2, rotation_step=step)
+        assert len({r for r, _ in batch}) == 2
+        assert len({l for _, l in batch}) == 2
+        covered_2x3.extend(batch)
+    assert set(covered_2x3) == {(r, l) for r in roles_2 for l in locs_3}
+
+    # 5. 3x3 covers ALL 9 combinations across 5 steps without losing any role/city
+    roles_3 = ["R1", "R2", "R3"]
+    locs_3b = ["Hyd", "Blr", "Che"]
+    all_9 = build_interleaved_search_pairs(roles_3, locs_3b)
+    assert len(all_9) == 9
+    covered_3x3 = []
+    for step in range(5):
+        covered_3x3.extend(select_rotating_search_pairs(roles_3, locs_3b, max_pairs=2, rotation_step=step))
+    assert set(covered_3x3) == set(all_9)
+
+    # 6. Sequential manual rotation (rotation_step=None) is isolated per user_id
+    _user_rotation_steps.pop(901, None)
+    _user_rotation_steps.pop(902, None)
+    u901_run1 = select_rotating_search_pairs(roles_2, locs_3, max_pairs=2, rotation_step=None, user_id=901)
+    u901_run2 = select_rotating_search_pairs(roles_2, locs_3, max_pairs=2, rotation_step=None, user_id=901)
+    u902_run1 = select_rotating_search_pairs(roles_2, locs_3, max_pairs=2, rotation_step=None, user_id=902)
+    assert u901_run1 == u902_run1
+    assert u901_run1 != u901_run2
+    _user_rotation_steps.pop(901, None)
+    _user_rotation_steps.pop(902, None)
+
+    # 7. Work-mode filter behavior
+    assert filter_search_locations(["Hyderabad", "Remote", "Chennai"]) == ["Hyderabad", "Chennai"]
+    assert filter_search_locations(["Remote"]) == ["Remote"]
+
+
+def test_profile_preferences_max_three_roles_and_locations():
+    """Verify Preferences schema allows 1-3 roles/locations and blocks 4+ for bot safety."""
+    from pydantic import ValidationError
+    from app.schemas.profile import Preferences
+
+    ok_1 = Preferences(target_roles=["AI Engineer"], preferred_locations=["Hyderabad"])
+    assert len(ok_1.target_roles) == 1 and len(ok_1.preferred_locations) == 1
+
+    ok_3 = Preferences(
+        target_roles=["AI ML Engineer", "AI Engineer", "ML Engineer", "ai engineer"],
+        preferred_locations=["Hyderabad", "Bengaluru", "Chennai"],
+    )
+    assert ok_3.target_roles == ["AI ML Engineer", "AI Engineer", "ML Engineer"]
+    assert ok_3.preferred_locations == ["Hyderabad", "Bengaluru", "Chennai"]
+
+    with pytest.raises(ValidationError):
+        Preferences(target_roles=["R1", "R2", "R3", "R4"])
+
+    with pytest.raises(ValidationError):
+        Preferences(preferred_locations=["Hyd", "Blr", "Che", "Pune"])
+
+
+def test_entry_level_senior_title_guard():
+    """Verify entry-level guard filters senior/lead titles when targeting 0-1 yrs experience."""
+    from app.agent.scraper import is_senior_title_for_entry_level
+
+    assert is_senior_title_for_entry_level("Senior ML Engineer - Biometrics", "0-1") is True
+    assert is_senior_title_for_entry_level("Lead .Net Developer For AI Team", "0-1") is True
+    assert is_senior_title_for_entry_level("Sr. AI Engineer", "0") is True
+    assert is_senior_title_for_entry_level("Principal AI Architect", "0-1") is True
+    assert is_senior_title_for_entry_level("AI Engineer (5+ years)", "0-1") is True
+
+    assert is_senior_title_for_entry_level("AI Engineer - Apprentice", "0-1") is False
+    assert is_senior_title_for_entry_level("Junior ML Engineer", "0-1") is False
+    assert is_senior_title_for_entry_level("AI / ML Data Scientist I", "0-1") is False
+    # Senior titles are allowed when user targets broader experience levels
+    assert is_senior_title_for_entry_level("Senior ML Engineer", "all") is False
+    assert is_senior_title_for_entry_level("Lead AI Engineer", "2-4") is False
+
+
+def test_dynamic_preference_spell_check_mocked_and_fail_open():
+    """Verify check_preference_spelling detects IT/Non-IT/city typos dynamically and fails open on error."""
+    from unittest.mock import patch, MagicMock
+    from app.agent import query_expander as qe
+
+    qe._IN_MEMORY_SPELL_CACHE.clear()
+
+    fake_resp = MagicMock()
+    fake_json = (
+        '{"results": ['
+        '{"field": "target_roles", "text": "Softwer Engineer", "has_typo": true, "suggested": "Software Engineer"},'
+        '{"field": "target_roles", "text": "Acoutant", "has_typo": true, "suggested": "Accountant"},'
+        '{"field": "preferred_locations", "text": "Vijyawada", "has_typo": true, "suggested": "Vijayawada"},'
+        '{"field": "preferred_locations", "text": "Chennai", "has_typo": false, "suggested": "Chennai"}'
+        ']}'
+    )
+    with patch("app.agent.query_expander.execute_with_rate_limit", return_value=fake_resp), \
+         patch("app.agent.query_expander.response_text", return_value=fake_json), \
+         patch("app.agent.query_expander._save_spell_cache"):
+        res = qe.check_preference_spelling(
+            target_roles=["Softwer Engineer", "Acoutant", "ML"],
+            preferred_locations=["Vijyawada", "Chennai", "Remote"],
+        )
+        assert res["has_typos"] is True
+        assert res["corrections"] == [
+            {"field": "target_roles", "original": "Softwer Engineer", "suggested": "Software Engineer"},
+            {"field": "target_roles", "original": "Acoutant", "suggested": "Accountant"},
+            {"field": "preferred_locations", "original": "Vijyawada", "suggested": "Vijayawada"},
+        ]
+
+    # Fail-open verification when Claude is offline/errors out for uncached inputs
+    qe._IN_MEMORY_SPELL_CACHE.clear()
+    with patch("app.agent.query_expander.execute_with_rate_limit", side_effect=RuntimeError("API offline")):
+        offline_res = qe.check_preference_spelling(target_roles=["DevSecOps"], preferred_locations=["Kochi"])
+        assert offline_res == {"has_typos": False, "corrections": []}
+    qe._IN_MEMORY_SPELL_CACHE.clear()
+
+
 if __name__ == "__main__":
     pytest.main(["-v", __file__])

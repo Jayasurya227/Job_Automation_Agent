@@ -49,7 +49,7 @@ from app.routers.admin import router as admin_router
 from app.agent import scorer, outreach, discover_and_ingest, IngestionReport, qa_bank
 from app.agent.workflow import run_application_workflow, resume_application_workflow, WORKFLOW_SESSIONS
 from app.utils.event_bus import event_bus
-from app.schemas.profile import CandidateProfile
+from app.schemas.profile import CandidateProfile, SpellCheckRequest
 from app.schemas.api import (
     AnalyzeJobRequest,
     AnalyzeJobResponse,
@@ -722,6 +722,18 @@ def update_candidate_profile(profile_data: CandidateProfile, current_user: Curre
     except Exception:
         pass
     return profile_data
+
+
+@app.post("/api/profile/spell-check", tags=["Profile"])
+async def check_profile_spelling(payload: SpellCheckRequest, current_user: CurrentUser):
+    """Dynamically checks candidate job roles & locations (IT, Non-IT, any city) for typos via cached AI."""
+    import asyncio
+    from app.agent.query_expander import check_preference_spelling
+    return await asyncio.to_thread(
+        check_preference_spelling,
+        target_roles=payload.target_roles,
+        preferred_locations=payload.preferred_locations,
+    )
 
 @app.post("/api/profile/upload-resume", tags=["Profile"])
 async def upload_candidate_resume(current_user: CurrentUser, file: UploadFile = File(...)):

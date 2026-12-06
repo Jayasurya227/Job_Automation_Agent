@@ -396,7 +396,7 @@ export default function App() {
     const savedRoles = profile?.preferences?.target_roles || profile?.target_roles || [];
     const rolesToSearch = savedRoles.length > 0 ? savedRoles.slice(0, 3) : ['Junior AI Engineer'];
     const savedLocs = profile?.preferences?.preferred_locations || profile?.target_locations || [];
-    const locsToSearch = savedLocs.length > 0 ? savedLocs.slice(0, 2) : ['Hyderabad'];
+    const locsToSearch = savedLocs.length > 0 ? savedLocs.slice(0, 3) : ['Hyderabad'];
     const freshness = profile?.preferences?.freshness_days ?? 1;
     const minScore = profile?.preferences?.min_match_score ?? 70;
 

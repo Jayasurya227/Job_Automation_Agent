@@ -23,7 +23,6 @@ try:
         get_user_viewport,
         generate_bezier_trajectory,
         check_bot_challenge,
-        apply_bandwidth_saver_async,
     )
 except ImportError:
     from .stealth import (
@@ -34,7 +33,6 @@ except ImportError:
         get_user_viewport,
         generate_bezier_trajectory,
         check_bot_challenge,
-        apply_bandwidth_saver_async,
     )
 
 # Path to persistent browser user data directory (gitignored)
@@ -177,8 +175,7 @@ class BrowserSessionManager:
 
             # Inject anti-detection stealth script matched to the session's user_agent & GPU profile
             await context.add_init_script(build_stealth_js(self.fingerprint))
-            if is_headless:
-                await apply_bandwidth_saver_async(context)
+            # Skip Playwright context.route("**/*", ...) so Akamai/SPA sync & portal pages load cleanly.
 
             # Auto-inject authenticated portal cookies (Naukri/Indeed) from persistent JSON if present
             await self._inject_saved_cookies(context)

@@ -76,6 +76,8 @@ backend/data/*_session*/
 backend/data/*_vault*/
 backend/data/*_stash*/
 backend/data/*_backup*/
+backend/data/*_cache.json
+**/data/*_cache.json
 
 # Generated Pipeline Output Artifacts (Resumes, Snapshots, TeX files)
 *.mp4

@@ -40,6 +40,7 @@ export default function ProfileEditor({ isOpen, onClose, notify, onProfileUpdate
   const [securityModalData, setSecurityModalData] = useState(null);
 
   const fileInputRef = useRef(null);
+  const ignoredSpellingsRef = useRef(new Set());
 
   // New tag inputs
   const [newRole, setNewRole] = useState('');
@@ -147,44 +148,28 @@ export default function ProfileEditor({ isOpen, onClose, notify, onProfileUpdate
     }
   };
 
-  const handleSave = async (e) => {
-    if (e) e.preventDefault();
+  const buildSafeProfile = (sourceProfile) => {
+    const cleanDailyCap = parseInt(sourceProfile?.preferences?.autopilot_max_daily_apps, 10);
+    const cleanNotice = parseInt(sourceProfile?.preferences?.notice_period_days, 10);
+    const cleanManualLimit = parseInt(sourceProfile?.preferences?.manual_discovery_limit, 10);
+    return {
+      ...sourceProfile,
+      preferences: {
+        ...sourceProfile?.preferences,
+        autopilot_max_daily_apps: (!isNaN(cleanDailyCap) && cleanDailyCap >= 1) ? Math.min(50, cleanDailyCap) : 7,
+        notice_period_days: (!isNaN(cleanNotice) && cleanNotice >= 0) ? cleanNotice : 0,
+        manual_discovery_limit: (!isNaN(cleanManualLimit) && cleanManualLimit >= 5) ? Math.min(50, cleanManualLimit) : 20,
+      }
+    };
+  };
 
-    // Security & Account Safety Guardrail (Cap at 50 for Naukri safety)
-    const rawDailyCap = parseInt(profile?.preferences?.autopilot_max_daily_apps, 10);
-    const rawManualLimit = parseInt(profile?.preferences?.manual_discovery_limit, 10);
-    const isDailyCapExcess = !isNaN(rawDailyCap) && rawDailyCap > 50;
-    const isManualLimitExcess = !isNaN(rawManualLimit) && rawManualLimit > 50;
-
-    if (isDailyCapExcess || isManualLimitExcess) {
-      setSaving(false);
-      setSecurityModalData({
-        dailyCap: rawDailyCap,
-        manualLimit: rawManualLimit,
-        isDailyCapExcess,
-        isManualLimitExcess
-      });
-      return;
-    }
-
+  const persistProfile = async (profileToSave, successMsg = 'Profile & career preferences saved successfully!') => {
     setSaving(true);
     try {
-      const cleanDailyCap = parseInt(profile?.preferences?.autopilot_max_daily_apps, 10);
-      const cleanNotice = parseInt(profile?.preferences?.notice_period_days, 10);
-      const cleanManualLimit = parseInt(profile?.preferences?.manual_discovery_limit, 10);
-      const safeProfile = {
-        ...profile,
-        preferences: {
-          ...profile?.preferences,
-          autopilot_max_daily_apps: (!isNaN(cleanDailyCap) && cleanDailyCap >= 1) ? Math.min(50, cleanDailyCap) : 7,
-          notice_period_days: (!isNaN(cleanNotice) && cleanNotice >= 0) ? cleanNotice : 0,
-          manual_discovery_limit: (!isNaN(cleanManualLimit) && cleanManualLimit >= 5) ? Math.min(50, cleanManualLimit) : 20,
-        }
-      };
-      const updated = await api.updateProfile(safeProfile);
+      const updated = await api.updateProfile(profileToSave);
       setProfile(updated);
       if (onProfileUpdated) onProfileUpdated(updated);
-      notify('Profile & career preferences saved successfully!', 'success');
+      notify(successMsg, 'success');
       if (typeof onClose === 'function') {
         onClose();
       }
@@ -195,13 +180,79 @@ export default function ProfileEditor({ isOpen, onClose, notify, onProfileUpdate
     }
   };
 
+  const runSpellCheckAndPersist = async (candidateProfile, successMsg = 'Profile & career preferences saved successfully!') => {
+    const roles = candidateProfile?.preferences?.target_roles || [];
+    const locs = candidateProfile?.preferences?.preferred_locations || [];
+    const rolesToVerify = roles.filter((r) => !ignoredSpellingsRef.current.has(`target_roles:${String(r).trim().toLowerCase()}`));
+    const locsToVerify = locs.filter((l) => !ignoredSpellingsRef.current.has(`preferred_locations:${String(l).trim().toLowerCase()}`));
+
+    if (rolesToVerify.length > 0 || locsToVerify.length > 0) {
+      setSaving(true);
+      try {
+        const spellRes = await api.spellCheckPreferences(rolesToVerify, locsToVerify);
+        const corrections = (spellRes?.corrections || []).filter(
+          (c) => !ignoredSpellingsRef.current.has(`${c.field}:${String(c.original || '').trim().toLowerCase()}`)
+        );
+        if (corrections.length > 0) {
+          setSaving(false);
+          setSecurityModalData({
+            isSpellingNotice: true,
+            spellingCorrections: corrections,
+          });
+          return;
+        }
+      } catch (spellErr) {
+        // Fail open: spell-check availability must never block user profile saves
+        console.warn('Spell-check notice:', spellErr);
+      }
+    }
+
+    await persistProfile(buildSafeProfile(candidateProfile), successMsg);
+  };
+
+  const handleSave = async (e) => {
+    if (e) e.preventDefault();
+
+    // Security & Account Safety Guardrails (Cap counts at 50 and target roles/locations at 3 for Naukri safety)
+    const rawDailyCap = parseInt(profile?.preferences?.autopilot_max_daily_apps, 10);
+    const rawManualLimit = parseInt(profile?.preferences?.manual_discovery_limit, 10);
+    const currentRoles = profile?.preferences?.target_roles || [];
+    const currentLocs = profile?.preferences?.preferred_locations || [];
+
+    const isDailyCapExcess = !isNaN(rawDailyCap) && rawDailyCap > 50;
+    const isManualLimitExcess = !isNaN(rawManualLimit) && rawManualLimit > 50;
+    const isRolesExcess = currentRoles.length > 3;
+    const isLocationsExcess = currentLocs.length > 3;
+
+    if (isDailyCapExcess || isManualLimitExcess || isRolesExcess || isLocationsExcess) {
+      setSaving(false);
+      setSecurityModalData({
+        dailyCap: rawDailyCap,
+        manualLimit: rawManualLimit,
+        rolesCount: currentRoles.length,
+        locsCount: currentLocs.length,
+        isDailyCapExcess,
+        isManualLimitExcess,
+        isRolesExcess,
+        isLocationsExcess,
+      });
+      return;
+    }
+
+    await runSpellCheckAndPersist(profile);
+  };
+
   const handleAutoAdjustAndSave = async () => {
     if (!profile) return;
     const currentDaily = parseInt(profile?.preferences?.autopilot_max_daily_apps, 10);
     const currentManual = parseInt(profile?.preferences?.manual_discovery_limit, 10);
+    const currentRoles = profile?.preferences?.target_roles || [];
+    const currentLocs = profile?.preferences?.preferred_locations || [];
 
     const adjustedDaily = (!isNaN(currentDaily) && currentDaily > 50) ? 50 : ((!isNaN(currentDaily) && currentDaily >= 1) ? currentDaily : 30);
     const adjustedManual = (!isNaN(currentManual) && currentManual > 50) ? 50 : ((!isNaN(currentManual) && currentManual >= 5) ? currentManual : 50);
+    const adjustedRoles = currentRoles.length > 3 ? currentRoles.slice(0, 3) : currentRoles;
+    const adjustedLocs = currentLocs.length > 3 ? currentLocs.slice(0, 3) : currentLocs;
 
     const adjustedProfile = {
       ...profile,
@@ -209,26 +260,67 @@ export default function ProfileEditor({ isOpen, onClose, notify, onProfileUpdate
         ...profile.preferences,
         autopilot_max_daily_apps: adjustedDaily,
         manual_discovery_limit: adjustedManual,
+        target_roles: adjustedRoles,
+        preferred_locations: adjustedLocs,
       }
     };
 
     setProfile(adjustedProfile);
     setSecurityModalData(null);
+    await runSpellCheckAndPersist(adjustedProfile, 'Adjusted to safe limits and saved successfully!');
+  };
 
-    setSaving(true);
-    try {
-      const updated = await api.updateProfile(adjustedProfile);
-      setProfile(updated);
-      if (onProfileUpdated) onProfileUpdated(updated);
-      notify('Adjusted to safe limit (50) and saved successfully!', 'success');
-      if (typeof onClose === 'function') {
-        onClose();
-      }
-    } catch (err) {
-      notify('Failed to save profile: ' + err.message, 'error');
-    } finally {
-      setSaving(false);
+  const handleKeepSpellingAndSave = async () => {
+    if (!profile || !securityModalData?.spellingCorrections) return;
+    for (const c of securityModalData.spellingCorrections) {
+      ignoredSpellingsRef.current.add(`${c.field}:${String(c.original || '').trim().toLowerCase()}`);
     }
+    setSecurityModalData(null);
+    await persistProfile(buildSafeProfile(profile));
+  };
+
+  const handleFixSpellingAndSave = async () => {
+    if (!profile || !securityModalData?.spellingCorrections) return;
+    const roleMap = new Map();
+    const locMap = new Map();
+    for (const c of securityModalData.spellingCorrections) {
+      const key = String(c.original || '').trim().toLowerCase();
+      if (c.field === 'target_roles' && c.suggested) roleMap.set(key, c.suggested);
+      if (c.field === 'preferred_locations' && c.suggested) locMap.set(key, c.suggested);
+    }
+
+    const dedupeList = (items) => {
+      const out = [];
+      const seen = new Set();
+      for (const item of items) {
+        const clean = String(item || '').trim();
+        if (clean && !seen.has(clean.toLowerCase())) {
+          seen.add(clean.toLowerCase());
+          out.push(clean);
+        }
+      }
+      return out;
+    };
+
+    const fixedRoles = dedupeList(
+      (profile.preferences?.target_roles || []).map((r) => roleMap.get(String(r).trim().toLowerCase()) || r)
+    );
+    const fixedLocs = dedupeList(
+      (profile.preferences?.preferred_locations || []).map((l) => locMap.get(String(l).trim().toLowerCase()) || l)
+    );
+
+    const fixedProfile = buildSafeProfile({
+      ...profile,
+      preferences: {
+        ...profile.preferences,
+        target_roles: fixedRoles,
+        preferred_locations: fixedLocs,
+      },
+    });
+
+    setProfile(fixedProfile);
+    setSecurityModalData(null);
+    await persistProfile(fixedProfile, 'Spelling updated & profile saved successfully!');
   };
 
   const handleAddRole = () => {
@@ -611,7 +703,7 @@ export default function ProfileEditor({ isOpen, onClose, notify, onProfileUpdate
                   {/* Target Roles */}
                   <div>
                     <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '8px' }}>
-                      Target Job Titles (Agent automatically searches & scores jobs matching these titles)
+                      Target Job Titles ({targetRoles.length}/3 • Max 3 for bot safety)
                     </label>
                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', marginBottom: '10px' }}>
                       {targetRoles.map((role, idx) => (
@@ -636,6 +728,7 @@ export default function ProfileEditor({ isOpen, onClose, notify, onProfileUpdate
                       <input
                         id="add-target-role-input"
                         className="form-input"
+                        spellCheck={true}
                         placeholder="Add role (e.g. AI Engineer)..."
                         value={newRole}
                         onChange={(e) => setNewRole(e.target.value)}
@@ -1095,7 +1188,7 @@ export default function ProfileEditor({ isOpen, onClose, notify, onProfileUpdate
                   {/* Preferred Locations */}
                   <div>
                     <label style={{ display: 'block', fontSize: '0.78rem', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '8px' }}>
-                      Preferred Job Locations
+                      Preferred Job Locations ({preferredLocs.length}/3 • Max 3 for bot safety)
                     </label>
                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', marginBottom: '10px' }}>
                       {preferredLocs.map((loc, idx) => (
@@ -1120,6 +1213,7 @@ export default function ProfileEditor({ isOpen, onClose, notify, onProfileUpdate
                       <input
                         id="add-location-input"
                         className="form-input"
+                        spellCheck={true}
                         placeholder="Add location (e.g. Hyderabad, Remote)..."
                         value={newLocation}
                         onChange={(e) => setNewLocation(e.target.value)}
@@ -1506,14 +1600,14 @@ export default function ProfileEditor({ isOpen, onClose, notify, onProfileUpdate
                   color: '#0f172a',
                   margin: 0
                 }}>
-                  Account Safety Limit Exceeded
+                  {securityModalData.isSpellingNotice ? 'Possible Spelling Mistake' : 'Account Safety Limit Exceeded'}
                 </h4>
                 <p style={{
                   fontSize: '0.74rem',
                   color: '#64748b',
                   margin: 0
                 }}>
-                  Naukri anti-bot compliance notice
+                  {securityModalData.isSpellingNotice ? 'Verify roles & locations before saving' : 'Naukri anti-bot compliance notice'}
                 </p>
               </div>
               <button
@@ -1550,7 +1644,13 @@ export default function ProfileEditor({ isOpen, onClose, notify, onProfileUpdate
                   color: '#b45309',
                   lineHeight: 1.4
                 }}>
-                  ⚠️ Select any number below 50 only due to security and account safety purpose only.
+                  {securityModalData.isSpellingNotice
+                    ? '⚠️ Spelling looks off. Please check carefully or click below to fix before saving:'
+                    : (securityModalData.isRolesExcess || securityModalData.isLocationsExcess) && (securityModalData.isDailyCapExcess || securityModalData.isManualLimitExcess)
+                      ? '⚠️ Select up to 3 roles/locations and numbers below 50 only due to security and account safety purpose.'
+                      : (securityModalData.isRolesExcess || securityModalData.isLocationsExcess)
+                        ? '⚠️ Select up to 3 target roles and 3 preferred locations only due to security and account safety purpose.'
+                        : '⚠️ Select any number below 50 only due to security and account safety purpose only.'}
                 </p>
               </div>
 
@@ -1561,6 +1661,22 @@ export default function ProfileEditor({ isOpen, onClose, notify, onProfileUpdate
                 gap: '6px',
                 marginBottom: '12px'
               }}>
+                {securityModalData.isSpellingNotice && (securityModalData.spellingCorrections || []).map((c, idx) => (
+                  <div key={idx} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', fontSize: '0.8rem', flexWrap: 'wrap' }}>
+                    <span style={{ color: '#dc2626', textDecoration: 'line-through', fontWeight: 600 }}>{c.original}</span>
+                    <span style={{
+                      background: '#ecfdf5',
+                      color: '#047857',
+                      border: '1px solid #a7f3d0',
+                      padding: '2px 8px',
+                      borderRadius: '6px',
+                      fontWeight: 700,
+                      fontSize: '0.78rem'
+                    }}>
+                      → {c.suggested}
+                    </span>
+                  </div>
+                ))}
                 {securityModalData.isDailyCapExcess && (
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.8rem' }}>
                     <span style={{ color: '#475569' }}>Daily Application Cap:</span>
@@ -1593,6 +1709,38 @@ export default function ProfileEditor({ isOpen, onClose, notify, onProfileUpdate
                     </span>
                   </div>
                 )}
+                {securityModalData.isRolesExcess && (
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.8rem' }}>
+                    <span style={{ color: '#475569' }}>Target Job Roles:</span>
+                    <span style={{
+                      background: '#fef2f2',
+                      color: '#dc2626',
+                      border: '1px solid #fecaca',
+                      padding: '2px 8px',
+                      borderRadius: '6px',
+                      fontWeight: 700,
+                      fontSize: '0.78rem'
+                    }}>
+                      {securityModalData.rolesCount} (Max Safe: 3)
+                    </span>
+                  </div>
+                )}
+                {securityModalData.isLocationsExcess && (
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.8rem' }}>
+                    <span style={{ color: '#475569' }}>Preferred Locations:</span>
+                    <span style={{
+                      background: '#fef2f2',
+                      color: '#dc2626',
+                      border: '1px solid #fecaca',
+                      padding: '2px 8px',
+                      borderRadius: '6px',
+                      fontWeight: 700,
+                      fontSize: '0.78rem'
+                    }}>
+                      {securityModalData.locsCount} (Max Safe: 3)
+                    </span>
+                  </div>
+                )}
               </div>
 
               {/* Actions */}
@@ -1602,46 +1750,97 @@ export default function ProfileEditor({ isOpen, onClose, notify, onProfileUpdate
                 justifyContent: 'flex-end',
                 gap: '8px'
               }}>
-                <button
-                  type="button"
-                  id="security-modal-edit-manually-btn"
-                  onClick={() => setSecurityModalData(null)}
-                  style={{
-                    padding: '7px 14px',
-                    fontSize: '0.78rem',
-                    fontWeight: 600,
-                    borderRadius: '8px',
-                    border: '1px solid #cbd5e1',
-                    background: '#ffffff',
-                    color: '#334155',
-                    cursor: 'pointer'
-                  }}
-                >
-                  Edit Manually
-                </button>
+                {securityModalData.isSpellingNotice ? (
+                  <>
+                    <button
+                      type="button"
+                      id="security-modal-keep-spelling-btn"
+                      onClick={handleKeepSpellingAndSave}
+                      style={{
+                        padding: '7px 14px',
+                        fontSize: '0.78rem',
+                        fontWeight: 600,
+                        borderRadius: '8px',
+                        border: '1px solid #cbd5e1',
+                        background: '#ffffff',
+                        color: '#334155',
+                        cursor: 'pointer'
+                      }}
+                    >
+                      Keep As Typed & Save
+                    </button>
 
-                <button
-                  type="button"
-                  id="security-modal-auto-adjust-btn"
-                  onClick={handleAutoAdjustAndSave}
-                  style={{
-                    padding: '7px 16px',
-                    fontSize: '0.78rem',
-                    fontWeight: 600,
-                    borderRadius: '8px',
-                    border: 'none',
-                    background: 'linear-gradient(135deg, #059669 0%, #047857 100%)',
-                    color: '#ffffff',
-                    cursor: 'pointer',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '6px',
-                    boxShadow: '0 2px 8px rgba(5, 150, 105, 0.3)'
-                  }}
-                >
-                  <Check size={14} strokeWidth={2.8} />
-                  Auto-Adjust to 50 & Save
-                </button>
+                    <button
+                      type="button"
+                      id="security-modal-fix-spelling-btn"
+                      onClick={handleFixSpellingAndSave}
+                      style={{
+                        padding: '7px 16px',
+                        fontSize: '0.78rem',
+                        fontWeight: 600,
+                        borderRadius: '8px',
+                        border: 'none',
+                        background: 'linear-gradient(135deg, #059669 0%, #047857 100%)',
+                        color: '#ffffff',
+                        cursor: 'pointer',
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '6px',
+                        boxShadow: '0 2px 8px rgba(5, 150, 105, 0.3)'
+                      }}
+                    >
+                      <Check size={14} strokeWidth={2.8} />
+                      Fix Spelling & Save
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      id="security-modal-edit-manually-btn"
+                      onClick={() => setSecurityModalData(null)}
+                      style={{
+                        padding: '7px 14px',
+                        fontSize: '0.78rem',
+                        fontWeight: 600,
+                        borderRadius: '8px',
+                        border: '1px solid #cbd5e1',
+                        background: '#ffffff',
+                        color: '#334155',
+                        cursor: 'pointer'
+                      }}
+                    >
+                      Edit Manually
+                    </button>
+
+                    <button
+                      type="button"
+                      id="security-modal-auto-adjust-btn"
+                      onClick={handleAutoAdjustAndSave}
+                      style={{
+                        padding: '7px 16px',
+                        fontSize: '0.78rem',
+                        fontWeight: 600,
+                        borderRadius: '8px',
+                        border: 'none',
+                        background: 'linear-gradient(135deg, #059669 0%, #047857 100%)',
+                        color: '#ffffff',
+                        cursor: 'pointer',
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '6px',
+                        boxShadow: '0 2px 8px rgba(5, 150, 105, 0.3)'
+                      }}
+                    >
+                      <Check size={14} strokeWidth={2.8} />
+                      {(securityModalData.isRolesExcess || securityModalData.isLocationsExcess) && (securityModalData.isDailyCapExcess || securityModalData.isManualLimitExcess)
+                        ? 'Auto-Adjust Safe Limits & Save'
+                        : (securityModalData.isRolesExcess || securityModalData.isLocationsExcess)
+                          ? 'Auto-Adjust to 3 & Save'
+                          : 'Auto-Adjust to 50 & Save'}
+                    </button>
+                  </>
+                )}
               </div>
             </div>
           </div>,

@@ -20,7 +20,6 @@ from app.config import DATA_DIR
 from app.agent.browser import DEFAULT_USER_AGENT, sanitize_session_preferences
 from app.agent.stealth import (
     get_stealth_chromium_args,
-    apply_bandwidth_saver_sync,
     get_user_viewport,
     get_user_fingerprint,
     build_stealth_js,
@@ -200,6 +199,7 @@ def boost_naukri_profile(
                             "viewport": get_user_viewport(user_id),
                             "locale": "en-US",
                             "timezone_id": "Asia/Kolkata",
+                            "ignore_https_errors": True,
                         }
 
                         from app.config import get_playwright_proxy_config
@@ -222,7 +222,7 @@ def boost_naukri_profile(
                     }
 
                 context.add_init_script(build_stealth_js(user_fp))
-                apply_bandwidth_saver_sync(context)
+                # Skip Playwright context.route("**/*", ...) on Naukri so Akamai/SPA profile page loads cleanly.
                 page = context.pages[0] if context.pages else context.new_page()
 
                 logger.info("Warming authenticated session via Naukri Homepage...")
@@ -233,8 +233,12 @@ def boost_naukri_profile(
                     logger.debug(f"Booster warm-up notice: {warm_err}")
 
                 logger.info("Navigating to candidate Profile page...")
-                page.goto("https://www.naukri.com/mnjuser/profile", timeout=35000, wait_until="load")
-                page.wait_for_timeout(3000)
+                page.goto("https://www.naukri.com/mnjuser/profile", timeout=35000, wait_until="domcontentloaded")
+                try:
+                    page.wait_for_selector("input[type='file'].upload-input, input[type='file']", timeout=10000)
+                except Exception:
+                    pass
+                page.wait_for_timeout(2000)
 
                 # Locate file input for resume upload
                 file_input = page.query_selector("input[type='file'].upload-input, input[type='file']")
