@@ -34,8 +34,10 @@ WORKDIR /app
 COPY backend/requirements.txt /app/requirements.txt
 RUN pip install --no-cache-dir -r requirements.txt
 
-# Layer 2: Install Playwright Chromium and required headless OS libraries
+# Layer 2: Install Playwright Chromium + official Google Chrome (bypasses Akamai on cloud Linux)
 RUN playwright install --with-deps chromium && \
+    playwright install chrome && \
+    rm -rf /var/lib/apt/lists/* && \
     chown -R appuser:appgroup /ms-playwright
 
 # Layer 3: Copy backend application source code and entrypoint

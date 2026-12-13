@@ -68,6 +68,7 @@ output/resumes/
 *.tmp
 
 # Multi-Tenant Private Data & Resumes Protection (Zero-Leak)
+data/postgres/
 data/*.db
 data/*.db-wal
 data/*.db-shm
