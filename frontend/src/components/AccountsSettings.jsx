@@ -463,7 +463,7 @@ export default function AccountsSettings({ notify }) {
                 >
                   {isBoostingProfile ? (
                     <>
-                      <Loader2 size={14} className="spin" style={{ flexShrink: 0 }} />
+                      <Loader2 size={14} className="animate-spin" style={{ flexShrink: 0 }} />
                       <span>Boosting...</span>
                     </>
                   ) : naukriSessionInfo?.boost_status?.manual_done ? (

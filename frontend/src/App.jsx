@@ -1032,7 +1032,7 @@ export default function App() {
                 >
                   {isDiscovering ? (
                     <>
-                      <Loader2 size={13} className="spin" />
+                      <Loader2 size={13} className="animate-spin" />
                       <span>Searching...</span>
                     </>
                   ) : (
