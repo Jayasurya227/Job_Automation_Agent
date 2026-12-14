@@ -188,18 +188,28 @@ class BrowserSessionManager:
                 except Exception as e:
                     logger.debug(f"Context closed with notice: {e}")
 
+    def _get_cookie_candidates(self) -> list[Path]:
+        """Returns strict tenant-scoped cookie JSON candidates (never leaks User 1/global cookies to secondary users)."""
+        data_dir = Path(__file__).resolve().parent.parent.parent / "data"
+        session_path = Path(self.session_dir)
+        candidates = [
+            session_path / "naukri_cookies.json",
+            session_path.parent / "naukri_cookies.json",
+        ]
+        is_master_user = (self.user_id == 1) or (self.user_id is None and "users" not in session_path.parts)
+        if is_master_user:
+            candidates.extend([
+                data_dir / "naukri_cookies.json",
+                data_dir / "users" / "1" / "naukri_cookies.json",
+            ])
+        return candidates
+
     async def _inject_saved_cookies(self, context: BrowserContext) -> None:
         """
-        Auto-injects saved session cookies from naukri_cookies.json or portal cookies if present.
-        Ensures persistent cloud instances and containers inherit authenticated portal sessions.
+        Auto-injects saved session cookies from tenant-scoped naukri_cookies.json if present.
+        Strictly isolates secondary users from User 1 / legacy global cookies.
         """
-        data_dir = Path(__file__).resolve().parent.parent.parent / "data"
-        cookie_candidates = [
-            Path(self.session_dir) / "naukri_cookies.json",
-            Path(self.session_dir).parent / "naukri_cookies.json",
-            data_dir / "naukri_cookies.json",
-            data_dir / "users" / "1" / "naukri_cookies.json",
-        ]
+        cookie_candidates = self._get_cookie_candidates()
 
         found_cookie_files = [p for p in cookie_candidates if p.exists()]
         if not found_cookie_files:
