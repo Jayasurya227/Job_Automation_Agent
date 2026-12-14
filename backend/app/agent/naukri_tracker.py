@@ -16,7 +16,7 @@ import json
 import asyncio
 import hashlib
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from pathlib import Path
 from typing import Dict, Any, List, Optional, Tuple
 from collections import defaultdict
@@ -426,7 +426,8 @@ class NaukriStatusTracker:
                     )
                     seen_in_batch = set()
 
-                    for rec in all_scraped:
+                    batch_base_time = utc_now()
+                    for idx, rec in enumerate(all_scraped):
                         company = rec.get("company_name", "")
                         title = rec.get("job_title", "")
                         notif_type = rec.get("notification_type", "RESUME_VIEWED")
@@ -490,7 +491,7 @@ class NaukriStatusTracker:
                                 external_url=rec.get("external_url", ""),
                                 is_read=False,
                                 dedupe_key=dedupe_key,
-                                created_at=utc_now()
+                                created_at=batch_base_time - timedelta(milliseconds=idx),
                             )
                             db.add(new_notif)
                             new_notifications_count += 1
@@ -545,11 +546,52 @@ class NaukriStatusTracker:
 # Helper CRUD Functions for REST API Endpoints (Step 3)
 # ==============================================================================
 
+def _parse_activity_age(activity_time: Optional[str]) -> timedelta:
+    """Converts Naukri relative time strings ('4h ago', 'today', '2w ago') into an approximate age timedelta."""
+    raw = (activity_time or "").strip().lower()
+    if not raw or raw in ("just now", "today", "recently"):
+        return timedelta(0)
+    if "yesterday" in raw:
+        return timedelta(days=1)
+
+    m = re.search(r"(\d+)\s*(min|mins|minute|minutes|h|hr|hrs|hour|hours|d|day|days|w|wk|wks|week|weeks|mo|mon|month|months|m)\b", raw)
+    if not m:
+        return timedelta(0)
+
+    val = int(m.group(1))
+    unit = m.group(2)
+    if unit.startswith(("min",)):
+        return timedelta(minutes=val)
+    if unit.startswith("h"):
+        return timedelta(hours=val)
+    if unit.startswith("d"):
+        return timedelta(days=val)
+    if unit.startswith("w"):
+        return timedelta(weeks=val)
+    if unit.startswith(("mo", "m")):
+        return timedelta(days=val * 30)
+    return timedelta(0)
+
+
+def _notification_sort_key(notif: NaukriNotification) -> tuple:
+    """Orders notifications strictly newest-first using (created_at - activity_age), preserving batch top-to-bottom order."""
+    base_dt = notif.created_at or datetime(1970, 1, 1, tzinfo=timezone.utc)
+    if base_dt.tzinfo is None:
+        base_dt = base_dt.replace(tzinfo=timezone.utc)
+    event_ts = (base_dt - _parse_activity_age(notif.activity_time)).timestamp()
+    # Bucket to 5s so items scraped in the exact same batch with equal relative age stay in Naukri's top-to-bottom order
+    event_bucket = int(event_ts // 5)
+    return (-event_bucket, notif.id or 0)
+
+
 def get_user_naukri_notifications(user_id: int, db: Session, limit: int = 50) -> List[NaukriNotification]:
-    """Retrieves chronological notification events strictly scoped to user_id."""
-    return db.query(NaukriNotification).filter(
+    """Retrieves newest-first notification events strictly scoped to user_id."""
+    fetch_cap = max(limit * 4, 200)
+    rows = db.query(NaukriNotification).filter(
         NaukriNotification.user_id == user_id
-    ).order_by(desc(NaukriNotification.created_at)).limit(limit).all()
+    ).order_by(desc(NaukriNotification.created_at), desc(NaukriNotification.id)).limit(fetch_cap).all()
+    rows.sort(key=_notification_sort_key)
+    return rows[:limit]
 
 
 def get_user_unread_count(user_id: int, db: Session) -> int:
