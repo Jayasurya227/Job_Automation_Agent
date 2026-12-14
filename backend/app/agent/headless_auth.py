@@ -174,6 +174,69 @@ async def _detect_naukri_otp_screen(page: Page) -> bool:
     return el is not None
 
 
+async def _first_visible_locator(page: Page, selectors: list[str]) -> Tuple[Optional[Any], Optional[str]]:
+    """Returns a Playwright Locator pointing strictly to the first visible element across selectors."""
+    for sel in selectors:
+        try:
+            matches = page.locator(sel)
+            count = await matches.count()
+            for idx in range(count):
+                candidate = matches.nth(idx)
+                if await candidate.is_visible():
+                    return candidate, sel
+        except Exception as e:
+            logger.debug(f"Locator check skipped ({sel}): {e}")
+    return None, None
+
+
+async def _fill_locator_safely(
+    page: Page,
+    selectors: list[str],
+    value: str,
+    delay_ms: int = 45,
+    retries: int = 3,
+) -> bool:
+    """Fills a visible input using Playwright Locator (auto-recovers from React DOM re-renders)."""
+    for attempt in range(retries):
+        loc, matched_sel = await _first_visible_locator(page, selectors)
+        if not loc:
+            await asyncio.sleep(0.4)
+            continue
+        try:
+            await loc.click(timeout=5000)
+            await loc.fill("", timeout=5000)
+            await loc.press_sequentially(value, delay=delay_ms, timeout=10000)
+            return True
+        except Exception as e:
+            if attempt == retries - 1:
+                raise
+            _log_auth(f"Retrying input fill after DOM refresh ({matched_sel}, attempt {attempt + 1}): {e}")
+            await asyncio.sleep(0.5)
+    return False
+
+
+async def _click_locator_safely(
+    page: Page,
+    selectors: list[str],
+    retries: int = 3,
+) -> Optional[str]:
+    """Clicks the first visible button/link via Playwright Locator (resilient to React re-renders)."""
+    for attempt in range(retries):
+        loc, matched_sel = await _first_visible_locator(page, selectors)
+        if not loc:
+            await asyncio.sleep(0.4)
+            continue
+        try:
+            await loc.click(timeout=5000)
+            return matched_sel
+        except Exception as e:
+            if attempt == retries - 1:
+                raise
+            _log_auth(f"Retrying click after DOM refresh ({matched_sel}, attempt {attempt + 1}): {e}")
+            await asyncio.sleep(0.5)
+    return None
+
+
 @dataclass
 class PendingAuthSession:
     """Tracks an active headless browser session waiting for user OTP."""
@@ -486,10 +549,11 @@ class HeadlessAuthManager:
                 "span:has-text('Use OTP')",
                 "text=/Use OTP/i",
             ]
-            otp_toggle, toggle_sel = await _query_first_visible(page, otp_toggle_selectors)
-            if otp_toggle:
-                _log_auth(f"User {user_id}: Clicking OTP toggle ({toggle_sel})")
-                await otp_toggle.click()
+            toggle_sel = await _click_locator_safely(page, otp_toggle_selectors)
+            if toggle_sel:
+                _log_auth(f"User {user_id}: Clicked OTP toggle ({toggle_sel})")
+                # Allow Naukri React form transition to settle before locating the tel input
+                await asyncio.sleep(0.8)
 
             mobile_input = None
             get_otp_btn = None
@@ -521,12 +585,25 @@ class HeadlessAuthManager:
                     "user_id": user_id,
                 }
 
-            await mobile_input.click()
-            await mobile_input.fill("")
-            for c in identifier:
-                await mobile_input.type(c, delay=random.uniform(25, 75))
+            filled = await _fill_locator_safely(page, mobile_selectors, identifier, delay_ms=45)
+            if not filled:
+                await _cleanup_playwright(context, p)
+                return {
+                    "status": "ERROR",
+                    "message": "Naukri mobile number field refreshed unexpectedly. Please retry.",
+                    "portal": "naukri",
+                    "user_id": user_id,
+                }
             await asyncio.sleep(0.4)
-            await get_otp_btn.click()
+            clicked_btn = await _click_locator_safely(page, get_otp_selectors)
+            if not clicked_btn:
+                await _cleanup_playwright(context, p)
+                return {
+                    "status": "ERROR",
+                    "message": "Could not click Naukri Get OTP button. Please retry.",
+                    "portal": "naukri",
+                    "user_id": user_id,
+                }
             _log_auth(f"User {user_id}: Clicked Get OTP for {identifier[:4]}***")
 
             # Verify Naukri actually transitioned to OTP screen instead of error/CAPTCHA/block
@@ -666,15 +743,13 @@ class HeadlessAuthManager:
             raw_digit_inputs = await page.query_selector_all(".otp-box input, input.digit-input, [class*='otp' i] input, input[maxlength='1']")
             digit_inputs = [d for d in raw_digit_inputs if await d.is_visible()]
             if len(digit_inputs) in (4, 6) and len(clean_otp) == len(digit_inputs):
+                digit_loc = page.locator(".otp-box input:visible, input.digit-input:visible, [class*='otp' i] input:visible, input[maxlength='1']:visible")
                 for idx, digit in enumerate(clean_otp):
-                    await digit_inputs[idx].click()
-                    await digit_inputs[idx].fill(digit)
+                    await digit_loc.nth(idx).click(timeout=5000)
+                    await digit_loc.nth(idx).fill(digit, timeout=5000)
                     await asyncio.sleep(0.08)
             elif otp_input:
-                await otp_input.click()
-                await otp_input.fill("")
-                for c in clean_otp:
-                    await otp_input.type(c, delay=random.uniform(30, 80))
+                await _fill_locator_safely(page, otp_selectors, clean_otp, delay_ms=45)
             else:
                 await page.keyboard.type(clean_otp, delay=50)
 
@@ -688,12 +763,9 @@ class HeadlessAuthManager:
                 ".submit-btn",
                 ".verify-btn",
             ]
-            for btn_sel in verify_btn_selectors:
-                btn = await page.query_selector(btn_sel)
-                if btn and await btn.is_visible():
-                    await btn.click()
-                    _log_auth(f"User {session.user_id}: Clicked OTP submit button ({btn_sel})")
-                    break
+            btn_sel = await _click_locator_safely(page, verify_btn_selectors)
+            if btn_sel:
+                _log_auth(f"User {session.user_id}: Clicked OTP submit button ({btn_sel})")
 
             for _ in range(12):
                 await asyncio.sleep(1)
@@ -701,7 +773,7 @@ class HeadlessAuthManager:
                 auth_ok, auth_reason = check_portal_login_sync("Naukri", page.url, cookies)
                 if auth_ok:
                     self._save_session_marker(page, cookies, portal="Naukri", target_dir=target_dir)
-                    logger.info(f"✅ OTP Verified successfully for User {session.user_id} ({session.identifier})!")
+                    _log_auth(f"User {session.user_id}: ✅ OTP Verified successfully ({len(cookies)} cookies)!")
                     await self.close_session(session_id)
                     return {
                         "status": "SUCCESS",
@@ -720,6 +792,7 @@ class HeadlessAuthManager:
             auth_ok, auth_reason = check_portal_login_sync("Naukri", page.url, cookies)
             if auth_ok:
                 self._save_session_marker(page, cookies, portal="Naukri", target_dir=target_dir)
+                _log_auth(f"User {session.user_id}: ✅ OTP Verified successfully ({len(cookies)} cookies)!")
                 await self.close_session(session_id)
                 return {
                     "status": "SUCCESS",
@@ -729,6 +802,7 @@ class HeadlessAuthManager:
                     "user_id": session.user_id,
                 }
 
+            _log_auth(f"User {session.user_id}: OTP verification timed out (status={auth_reason})")
             return {
                 "status": "ERROR",
                 "message": f"OTP verification timed out or did not complete. (Status: {auth_reason})",
