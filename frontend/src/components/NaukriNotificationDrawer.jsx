@@ -15,6 +15,19 @@ import {
   AlertCircle
 } from 'lucide-react';
 
+export const ACTION_NOTIFICATION_TYPES = ['RESUME_VIEWED', 'SHORTLISTED', 'NOT_SHORTLISTED', 'RECRUITER_EMAILED'];
+
+export function resolveDefaultNotificationTab(notifications) {
+  const list = Array.isArray(notifications) ? notifications : [];
+  const unread = list.filter((n) => n && !n.is_read);
+  if (unread.length === 0) return 'ALL';
+  const hasInvite = unread.some((n) => n.notification_type === 'JOB_INVITE');
+  const hasAction = unread.some((n) => ACTION_NOTIFICATION_TYPES.includes(n.notification_type));
+  if (hasInvite && !hasAction) return 'INVITES';
+  if (hasAction && !hasInvite) return 'ACTIONS';
+  return 'ALL';
+}
+
 export default function NaukriNotificationDrawer({
   isOpen,
   onClose,
@@ -24,9 +37,16 @@ export default function NaukriNotificationDrawer({
   isSyncing,
   onSync,
   onNavigateToSettings,
-  onNotificationRead
+  onNotificationRead,
+  initialTab = 'ALL',
 }) {
-  const [activeFilter, setActiveFilter] = useState('ALL'); // 'ALL' | 'ACTIONS' | 'INVITES'
+  const [activeFilter, setActiveFilter] = useState(initialTab || 'ALL'); // 'ALL' | 'ACTIONS' | 'INVITES'
+
+  useEffect(() => {
+    if (isOpen) {
+      setActiveFilter(initialTab || 'ALL');
+    }
+  }, [isOpen, initialTab]);
   const [hoveredId, setHoveredId] = useState(null);
   const [isMobile, setIsMobile] = useState(
     typeof window !== 'undefined' ? window.innerWidth < 640 : false
@@ -64,13 +84,17 @@ export default function NaukriNotificationDrawer({
 
   if (!isOpen) return null;
 
-  // Filter items
-  const filteredNotifications = (notifications || []).filter((item) => {
+  // Filter items and compute category tab counts
+  const allList = notifications || [];
+  const actionsCount = allList.filter((item) => ACTION_NOTIFICATION_TYPES.includes(item.notification_type)).length;
+  const invitesCount = allList.filter((item) => item.notification_type === 'JOB_INVITE').length;
+
+  const filteredNotifications = allList.filter((item) => {
     if (activeFilter === 'INVITES') {
       return item.notification_type === 'JOB_INVITE';
     }
     if (activeFilter === 'ACTIONS') {
-      return ['RESUME_VIEWED', 'SHORTLISTED', 'NOT_SHORTLISTED', 'RECRUITER_EMAILED'].includes(item.notification_type);
+      return ACTION_NOTIFICATION_TYPES.includes(item.notification_type);
     }
     return true; // 'ALL'
   });
@@ -364,14 +388,17 @@ export default function NaukriNotificationDrawer({
           backgroundColor: '#ffffff'
         }}>
           {[
-            { id: 'ALL', label: 'All Updates' },
-            { id: 'ACTIONS', label: 'Recruiter Actions' },
-            { id: 'INVITES', label: 'Job Invites' },
+            { id: 'ALL', label: 'All Updates', count: allList.length },
+            { id: 'ACTIONS', label: 'Recruiter Actions', count: actionsCount },
+            { id: 'INVITES', label: 'Job Invites', count: invitesCount },
           ].map((tab) => (
             <button
               key={tab.id}
               onClick={() => setActiveFilter(tab.id)}
               style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '5px',
                 padding: '5px 12px',
                 borderRadius: '6px',
                 fontSize: '0.76rem',
@@ -383,7 +410,17 @@ export default function NaukriNotificationDrawer({
                 transition: 'all 0.15s ease'
               }}
             >
-              {tab.label}
+              <span>{tab.label}</span>
+              <span style={{
+                fontSize: '0.68rem',
+                fontWeight: 700,
+                padding: '1px 6px',
+                borderRadius: '9999px',
+                background: activeFilter === tab.id ? '#d1fae5' : '#f1f5f9',
+                color: activeFilter === tab.id ? '#065f46' : '#64748b',
+              }}>
+                {tab.count}
+              </span>
             </button>
           ))}
         </div>

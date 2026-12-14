@@ -9,7 +9,7 @@ import QuotaModal from './components/QuotaModal';
 import MarketRadarModal from './components/MarketRadarModal';
 import FeedbackModal from './components/FeedbackModal';
 import AdminPortalModal from './components/AdminPortalModal';
-import NaukriNotificationDrawer from './components/NaukriNotificationDrawer';
+import NaukriNotificationDrawer, { resolveDefaultNotificationTab } from './components/NaukriNotificationDrawer';
 import Toast from './components/Toast';
 import AuthPage from './components/AuthPage';
 import { api, getAuthToken, clearAuthToken } from './api';
@@ -75,6 +75,7 @@ export default function App() {
   const [isAdminModalOpen, setIsAdminModalOpen] = useState(false);
   const [pendingApprovalsCount, setPendingApprovalsCount] = useState(0);
   const [isNotificationDrawerOpen, setIsNotificationDrawerOpen] = useState(false);
+  const [notificationDefaultTab, setNotificationDefaultTab] = useState('ALL');
   const [naukriNotifications, setNaukriNotifications] = useState([]);
   const [naukriStats, setNaukriStats] = useState({ total_applies: 0, application_updates: 0, recruiter_actions: 0, unread_count: 0 });
   const [notificationsLoading, setNotificationsLoading] = useState(false);
@@ -298,7 +299,19 @@ export default function App() {
   }, [notify]);
 
   const handleOpenNotifications = useCallback(async () => {
+    let latestList = naukriNotifications;
+    if (naukriStats?.unread_count > 0 && !latestList.some((n) => n && !n.is_read)) {
+      try {
+        const fetched = await api.getNaukriNotifications(50);
+        latestList = Array.isArray(fetched) ? fetched : (fetched?.notifications || []);
+        setNaukriNotifications(latestList);
+      } catch {
+        // fallback to existing state
+      }
+    }
+    setNotificationDefaultTab(resolveDefaultNotificationTab(latestList));
     setIsNotificationDrawerOpen(true);
+
     // Mark notifications as read so dynamic bell badge clears immediately
     if (naukriStats?.unread_count > 0) {
       try {
@@ -309,7 +322,7 @@ export default function App() {
         console.error('Failed to mark notifications read:', err);
       }
     }
-  }, [naukriStats?.unread_count]);
+  }, [naukriStats?.unread_count, naukriNotifications]);
 
   const handleSingleNotificationRead = useCallback(async (notificationId) => {
     try {
@@ -348,7 +361,15 @@ export default function App() {
         if (res) setAutopilotStatus(res);
       }).catch(() => {});
       api.getNaukriStats().then(res => {
-        if (res) setNaukriStats(res);
+        if (res) {
+          setNaukriStats(res);
+          if (res.unread_count > 0) {
+            api.getNaukriNotifications(50).then(notifData => {
+              const list = Array.isArray(notifData) ? notifData : (notifData?.notifications || []);
+              setNaukriNotifications(list);
+            }).catch(() => {});
+          }
+        }
       }).catch(() => {});
       fetchAdminPendingCount();
     };
@@ -1227,6 +1248,7 @@ export default function App() {
         onSync={handleSyncNotifications}
         onNavigateToSettings={handleRedirectToPortalSettings}
         onNotificationRead={handleSingleNotificationRead}
+        initialTab={notificationDefaultTab}
       />
 
       {/* Floating Notifications */}
