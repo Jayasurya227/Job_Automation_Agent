@@ -86,6 +86,12 @@ async def _is_access_denied(page: Page) -> bool:
         return False
 
 
+def _is_otp_sent_disclaimer(text: str) -> bool:
+    """Returns True for Naukri's standard post-Get-OTP privacy disclaimer ('An OTP has been sent... may not receive if not registered')."""
+    low = (text or "").strip().lower()
+    return "otp has been sent" in low or "otp sent to" in low
+
+
 async def _read_naukri_error(page: Page) -> Optional[str]:
     """Reads visible Naukri error text safely without mixing CSS and text= selectors."""
     err_selectors = [
@@ -96,12 +102,13 @@ async def _read_naukri_error(page: Page) -> Optional[str]:
         "[class*='err-msg']",
         "[role='alert']",
     ]
-    el, _ = await _query_first_visible(page, err_selectors)
-    if el:
+    for sel in err_selectors:
         try:
-            txt = (await el.inner_text() or "").strip()
-            if len(txt) >= 3:
-                return txt
+            for el in await page.query_selector_all(sel):
+                if await el.is_visible():
+                    txt = (await el.inner_text() or "").strip()
+                    if len(txt) >= 3 and not _is_otp_sent_disclaimer(txt):
+                        return txt
         except Exception:
             pass
 
@@ -109,13 +116,13 @@ async def _read_naukri_error(page: Page) -> Optional[str]:
         "text='Invalid OTP'",
         "text='Incorrect OTP'",
         "text='OTP expired'",
-        "text=/not registered|invalid mobile|valid mobile|too many|limit exceeded|try again later|unable to send/i",
+        "text=/invalid mobile|valid mobile|too many|limit exceeded|try again later|unable to send/i",
     ]
     el, _ = await _query_first_visible(page, text_err_selectors)
     if el:
         try:
             txt = (await el.inner_text() or "").strip()
-            if len(txt) >= 3:
+            if len(txt) >= 3 and not _is_otp_sent_disclaimer(txt):
                 return txt
         except Exception:
             pass
@@ -142,10 +149,9 @@ async def _detect_naukri_otp_screen(page: Page) -> bool:
         "input.otp-input",
         ".otp-box input",
         "input.digit-input",
+        "input[maxlength='1']",
         "input[type='tel'][maxlength='6']",
         "input[type='number'][maxlength='6']",
-        "input[maxlength='1'][type='tel']",
-        "input[maxlength='1'][type='number']",
     ]
     el, _ = await _query_first_visible(page, otp_box_selectors)
     if el:
@@ -157,10 +163,12 @@ async def _detect_naukri_otp_screen(page: Page) -> bool:
             return True
 
     otp_text_selectors = [
+        "text=/OTP has been sent/i",
         "text=/Enter OTP/i",
         "text=/OTP sent/i",
         "text=/Resend OTP/i",
         "text=/Verification Code/i",
+        "button:has-text('Verify')",
     ]
     el, _ = await _query_first_visible(page, otp_text_selectors)
     return el is not None
@@ -655,8 +663,9 @@ class HeadlessAuthManager:
                     otp_input = el
                     break
 
-            digit_inputs = await page.query_selector_all(".otp-box input, input.digit-input, [class*='otp'] input")
-            if len(digit_inputs) == 6 and len(clean_otp) == 6:
+            raw_digit_inputs = await page.query_selector_all(".otp-box input, input.digit-input, [class*='otp' i] input, input[maxlength='1']")
+            digit_inputs = [d for d in raw_digit_inputs if await d.is_visible()]
+            if len(digit_inputs) in (4, 6) and len(clean_otp) == len(digit_inputs):
                 for idx, digit in enumerate(clean_otp):
                     await digit_inputs[idx].click()
                     await digit_inputs[idx].fill(digit)
@@ -683,7 +692,7 @@ class HeadlessAuthManager:
                 btn = await page.query_selector(btn_sel)
                 if btn and await btn.is_visible():
                     await btn.click()
-                    logger.info(f"Clicked OTP submit button ({btn_sel})")
+                    _log_auth(f"User {session.user_id}: Clicked OTP submit button ({btn_sel})")
                     break
 
             for _ in range(12):
