@@ -247,13 +247,14 @@ export default function App() {
       if (statsRes.status === 'fulfilled' && statsRes.value) {
         setNaukriStats(statsRes.value);
       }
+      await fetchAdminPendingCount();
       setBackendStatus('online');
     } catch (err) {
       console.error('Data sync failed:', err);
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [fetchAdminPendingCount]);
 
   const handleSyncNotifications = useCallback(async () => {
     try {
@@ -339,24 +340,42 @@ export default function App() {
     }
   }, [activeTab, currentUser]);
 
-  // Periodic heartbeat tick to update timetable countdown and status
+  // Periodic heartbeat tick to update timetable, unread notifications, and admin pending approvals
   useEffect(() => {
     if (!currentUser) return;
-    const timer = setInterval(() => {
+    const pollLiveBadges = () => {
       api.getAutopilotStatus().then(res => {
         if (res) setAutopilotStatus(res);
       }).catch(() => {});
-    }, 20000);
+      api.getNaukriStats().then(res => {
+        if (res) setNaukriStats(res);
+      }).catch(() => {});
+      fetchAdminPendingCount();
+    };
+    const timer = setInterval(pollLiveBadges, 20000);
     return () => clearInterval(timer);
-  }, [currentUser]);
+  }, [currentUser, fetchAdminPendingCount]);
 
-  // Real-Time Server-Sent Events (SSE) Listener for Safety Quota & Agent Events (User-scoped)
+  // Real-Time Server-Sent Events (SSE) Listener for Safety Quota, Naukri Notifications & Agent Events
   useEffect(() => {
     if (!currentUser?.id) return;
     const handleEvent = (data, eventType) => {
       if (eventType === 'quota_reached' || data?.event === 'quota_reached') {
         setIsQuotaModalOpen(true);
         notify('🛡️ Daily application limit reached. Auto-apply paused for today to protect your account.', 'warning');
+      } else if (eventType === 'status_synced' || typeof data?.new_notifications === 'number') {
+        Promise.allSettled([
+          api.getNaukriNotifications(50),
+          api.getNaukriStats(),
+        ]).then(([notifRes, statsRes]) => {
+          if (notifRes.status === 'fulfilled' && notifRes.value) {
+            const list = Array.isArray(notifRes.value) ? notifRes.value : (notifRes.value.notifications || []);
+            setNaukriNotifications(list);
+          }
+          if (statsRes.status === 'fulfilled' && statsRes.value) {
+            setNaukriStats(statsRes.value);
+          }
+        });
       } else if (eventType === 'discovery_progress' || data?.stage) {
         // Multi-page scanning runs silently in the background without distracting toast popups
         if (data?.stage === 'page_scanned' && data?.message) {
@@ -367,10 +386,12 @@ export default function App() {
 
     const unsubAutopilot = api.subscribeToEvents(`autopilot:${currentUser.id}`, handleEvent);
     const unsubDiscovery = api.subscribeToEvents(`discovery:${currentUser.id}`, handleEvent);
+    const unsubNaukri = api.subscribeToEvents(`naukri:${currentUser.id}`, handleEvent);
 
     return () => {
       if (unsubAutopilot) unsubAutopilot();
       if (unsubDiscovery) unsubDiscovery();
+      if (unsubNaukri) unsubNaukri();
     };
   }, [currentUser, notify]);
 

@@ -111,9 +111,9 @@ class NaukriStatusTracker:
         records: List[Dict[str, Any]] = []
 
         try:
-            # 1. Parse Header Summary Statistics (Image 5)
-            # e.g., "65 Total applies", "08 Application updates", "Recruiter Actions (8)"
-            page_text = await page.content()
+            # 1. Wait briefly for React text & extract Header Summary Statistics from visible body text
+            # (Raw page.content() puts HTML tags between "96" and "Total applies", breaking \d+\s*Total)
+            page_text = await page.inner_text("body")
 
             # Regex for total applies
             m_total = re.search(r"(\d+)\s*(?:Total\s*applies|total\s*applies)", page_text, re.IGNORECASE)
@@ -141,8 +141,8 @@ class NaukriStatusTracker:
                 metrics["applies_on_external"] = int(m_external.group(1))
 
             # 2. Extract Application History Cards
-            # Cards in Naukri historypage have class patterns like .apply-history-card, .history-card, or articles
-            cards = await page.query_selector_all("div[class*='history'], div[class*='apply-card'], div[class*='tuple']")
+            # Cards in Naukri historypage have class patterns like .apply-history-card, .history-card, or tuple/card
+            cards = await page.query_selector_all("div[class*='history-card'], div[class*='apply-card'], div[class*='tuple'], div[class*='jobTuple']")
             if not cards:
                 # Fallback: look for generic card containers containing company/role text
                 cards = await page.query_selector_all("div[class*='card'], article")
@@ -172,33 +172,35 @@ class NaukriStatusTracker:
 
                 for line in lines:
                     line_lower = line.lower()
+                    time_pattern = r"(\d+\s*(?:days?|d|hours?|h|weeks?|w|months?|m|mins?|minutes?)\s*ago|\d+\s+[A-Za-z]{3}\s*'?\d{2}|\btoday\b|\byesterday\b|\bjust now\b)"
                     if "resume viewed" in line_lower:
                         status_text = line
                         notif_type = "RESUME_VIEWED"
-                        m_time = re.search(r"(\d+\s*(?:days?|d|hours?|h|weeks?|w|months?|m)\s*ago|\d+\s+[A-Za-z]{3}\s*'?\d{2})", line)
+                        m_time = re.search(time_pattern, line, re.IGNORECASE)
                         if m_time:
                             activity_time = m_time.group(1)
                         break
                     elif "not shortlisted" in line_lower:
                         status_text = "Not Shortlisted"
                         notif_type = "NOT_SHORTLISTED"
-                        m_time = re.search(r"(\d+\s*(?:days?|d|hours?|h|weeks?|w|months?|m)\s*ago|\d+\s+[A-Za-z]{3}\s*'?\d{2})", line)
+                        m_time = re.search(time_pattern, line, re.IGNORECASE)
                         if m_time:
                             activity_time = m_time.group(1)
                         break
                     elif "shortlisted" in line_lower:
                         status_text = "Shortlisted"
                         notif_type = "SHORTLISTED"
-                        m_time = re.search(r"(\d+\s*(?:days?|d|hours?|h|weeks?|w|months?|m)\s*ago|\d+\s+[A-Za-z]{3}\s*'?\d{2})", line)
+                        m_time = re.search(time_pattern, line, re.IGNORECASE)
                         if m_time:
                             activity_time = m_time.group(1)
                         break
                     elif "application viewed" in line_lower:
                         status_text = "Application Viewed"
                         notif_type = "RESUME_VIEWED"
-                        m_time = re.search(r"(\d+\s*(?:days?|d|hours?|h|weeks?|w|months?|m)\s*ago|\d+\s+[A-Za-z]{3}\s*'?\d{2})", line)
+                        m_time = re.search(time_pattern, line, re.IGNORECASE)
                         if m_time:
                             activity_time = m_time.group(1)
+                        break
 
                 if status_text:
                     card_url = ""
@@ -237,22 +239,32 @@ class NaukriStatusTracker:
         """
         feed_records: List[Dict[str, Any]] = []
         try:
-            # 1. Check if notifications bell/drawer can be opened or navigate directly
-            # Naukri has a notification bell with selector .naukri-bell or a direct url
-            bell_selector = "span[class*='bell'], div[class*='notification'], a[href*='notification']"
-            bell_elem = await page.query_selector(bell_selector)
-            if bell_elem:
-                try:
-                    await bell_elem.click()
-                    await asyncio.sleep(1.5)
-                except Exception:
-                    pass
+            # 1. Click Naukri's live global notification bell button (.nI-gNb-ncr__icon-wrapper / .nI-gNb-notif-center)
+            bell_selectors = [
+                "button.nI-gNb-ncr__icon-wrapper",
+                "div.nI-gNb-notif-center",
+                "span.ni-gnb-icn-bell",
+                "a[href*='notification']",
+                "span[class*='bell']",
+            ]
+            for b_sel in bell_selectors:
+                bell_elem = await page.query_selector(b_sel)
+                if bell_elem and await bell_elem.is_visible():
+                    try:
+                        await bell_elem.click(timeout=5000)
+                        await asyncio.sleep(2.5)
+                        break
+                    except Exception:
+                        pass
 
-            # Scan notification list items
-            items = await page.query_selector_all("div[class*='Notification'], div[class*='notification-item'], div[class*='notifTuple']")
+            # 2. Scan Naukri live notification drawer items (.nI-gNb-ncr__menu-item*) and legacy fallbacks
+            items = await page.query_selector_all(
+                "div.nI-gNb-ncr__menu-item, li.nI-gNb-ncr__menu-item, "
+                "a:has(.nI-gNb-ncr__menu-item-content), div:has(> .nI-gNb-ncr__menu-item-content), "
+                "div[class*='Notification'], div[class*='notification-item'], div[class*='notifTuple']"
+            )
             if not items:
-                # Look for items with text containing "Your application was" or "Recruiter"
-                items = await page.query_selector_all("div[class*='list'] > div, div[class*='item']")
+                items = await page.query_selector_all("div[class*='nI-gNb-ncr__menu-item-content'], div[class*='list'] > div, div[class*='item']")
 
             for item in items:
                 text = (await item.inner_text()).strip()
@@ -260,16 +272,16 @@ class NaukriStatusTracker:
                     continue
 
                 lower_text = text.lower()
-                # Check for our target triggers
-                if not any(k in lower_text for k in ["resume", "shortlisted", "invited", "nvite", "emailed", "viewed"]):
+                # Check for target recruiter/application triggers
+                if not any(k in lower_text for k in ["resume", "shortlisted", "invited", "nvite", "emailed", "viewed", "application", "recruiter", "message"]):
                     continue
 
                 lines = [l.strip() for l in text.split("\n") if l.strip()]
                 message_text = lines[0] if lines else text
                 notif_type = classify_notification_type(text)
 
-                # Extract time: e.g. "1d ago", "5d ago", "1w ago", "2w ago"
-                m_time = re.search(r"(\d+\s*(?:d|w|m|h|days?|weeks?|hours?)\s*ago)", text, re.IGNORECASE)
+                # Extract time: e.g. "4h ago", "1d ago", "today", "just now"
+                m_time = re.search(r"(\d+\s*(?:d|w|m|h|mins?|days?|weeks?|hours?|minutes?)\s*ago|\btoday\b|\byesterday\b|\bjust now\b)", text, re.IGNORECASE)
                 activity_time = m_time.group(1) if m_time else "recently"
 
                 # Extract company or role if present
@@ -347,13 +359,21 @@ class NaukriStatusTracker:
                 async with browser_mgr.get_context(headless=self.headless) as context:
                     page = await context.new_page()
 
-                    # 1. Navigate to Naukri Application History page
+                    # 1. Navigate to Naukri Application History page and wait for React data hydration
                     target_url = "https://www.naukri.com/myapply/historypage?src=gnbOpportunities"
+                    print(f"[NAUKRI_TRACKER] User {self.user_id}: Navigating to {target_url}", flush=True)
                     logger.info(f"User {self.user_id}: Navigating to {target_url}")
-                    
+
                     try:
                         await page.goto(target_url, wait_until="domcontentloaded", timeout=35000)
-                        await asyncio.sleep(3.0) # Pacing to let dynamic React tuples render
+                        for _ in range(24):
+                            body_preview = await page.evaluate("() => (document.body && document.body.innerText ? document.body.innerText : '')")
+                            if "total" in body_preview.lower() and "applies" in body_preview.lower():
+                                break
+                            if "nlogin" in page.url.lower():
+                                break
+                            await asyncio.sleep(0.5)
+                        await asyncio.sleep(1.0)
                     except Exception as e:
                         logger.warning(f"Initial page navigation timed out, continuing: {e}")
 
@@ -372,10 +392,21 @@ class NaukriStatusTracker:
                     # 3. Parse History Page
                     metrics, history_records = await self.parse_history_page(page)
 
-                    # 4. Parse Notifications Feed
+                    # 4. Parse Notifications Feed (try current page first, fall back to mnjuser/homepage global navbar bell if empty)
                     feed_records = await self.parse_notifications_feed(page)
+                    if not feed_records:
+                        try:
+                            await page.goto("https://www.naukri.com/mnjuser/homepage", wait_until="domcontentloaded", timeout=35000)
+                            await asyncio.sleep(3.0)
+                            feed_records = await self.parse_notifications_feed(page)
+                        except Exception as home_err:
+                            logger.debug(f"Homepage bell fallback notice for User {self.user_id}: {home_err}")
 
                     all_scraped = history_records + feed_records
+                    print(
+                        f"[NAUKRI_TRACKER] User {self.user_id}: Parsed metrics={metrics}, history={len(history_records)}, feed={len(feed_records)}",
+                        flush=True,
+                    )
                     logger.info(f"User {self.user_id}: Found {len(all_scraped)} status & notification records.")
 
                     # 5. Idempotent Upsert & Local Application Matching
