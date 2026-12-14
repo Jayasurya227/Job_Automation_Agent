@@ -41,6 +41,131 @@ from login_session import check_portal_login_sync
 logger = logging.getLogger("agent.headless_auth")
 
 
+def _log_auth(msg: str) -> None:
+    """Logs auth lifecycle events to both Python logger and stdout for Docker visibility."""
+    logger.info(msg)
+    print(f"[HEADLESS_AUTH] {msg}", flush=True)
+
+
+async def _cleanup_playwright(context: Optional[BrowserContext], p: Optional[Playwright]) -> None:
+    """Safely closes Playwright BrowserContext and Playwright instance."""
+    if context:
+        try:
+            await context.close()
+        except Exception:
+            pass
+    if p:
+        try:
+            await p.stop()
+        except Exception:
+            pass
+
+
+async def _query_first_visible(page: Page, selectors: list[str]) -> Tuple[Optional[Any], Optional[str]]:
+    """Queries selectors one at a time (preventing mixed CSS/text parser errors) and returns the first visible match."""
+    for sel in selectors:
+        try:
+            el = await page.query_selector(sel)
+            if el and await el.is_visible():
+                return el, sel
+        except Exception as e:
+            logger.debug(f"Selector check skipped ({sel}): {e}")
+    return None, None
+
+
+async def _is_access_denied(page: Page) -> bool:
+    """Detects Akamai / WAF Access Denied pages cleanly."""
+    try:
+        title = (await page.title() or "").strip().lower()
+        if "access denied" in title:
+            return True
+        snippet = await page.evaluate("() => (document.body && document.body.innerText ? document.body.innerText.slice(0, 400) : '')")
+        low = (snippet or "").lower()
+        return "access denied" in low or "you don't have permission to access" in low
+    except Exception:
+        return False
+
+
+async def _read_naukri_error(page: Page) -> Optional[str]:
+    """Reads visible Naukri error text safely without mixing CSS and text= selectors."""
+    err_selectors = [
+        ".server-err",
+        ".err",
+        ".error-message",
+        "[class*='errorMessage']",
+        "[class*='err-msg']",
+        "[role='alert']",
+    ]
+    el, _ = await _query_first_visible(page, err_selectors)
+    if el:
+        try:
+            txt = (await el.inner_text() or "").strip()
+            if len(txt) >= 3:
+                return txt
+        except Exception:
+            pass
+
+    text_err_selectors = [
+        "text='Invalid OTP'",
+        "text='Incorrect OTP'",
+        "text='OTP expired'",
+        "text=/not registered|invalid mobile|valid mobile|too many|limit exceeded|try again later|unable to send/i",
+    ]
+    el, _ = await _query_first_visible(page, text_err_selectors)
+    if el:
+        try:
+            txt = (await el.inner_text() or "").strip()
+            if len(txt) >= 3:
+                return txt
+        except Exception:
+            pass
+    return None
+
+
+async def _detect_naukri_captcha(page: Page) -> bool:
+    """Checks for a visible CAPTCHA widget on Naukri login/OTP screens."""
+    captcha_selectors = [
+        "iframe[src*='recaptcha']",
+        "iframe[src*='captcha']",
+        "iframe[title*='captcha' i]",
+        "[class*='g-recaptcha']",
+    ]
+    el, _ = await _query_first_visible(page, captcha_selectors)
+    return el is not None
+
+
+async def _detect_naukri_otp_screen(page: Page) -> bool:
+    """Detects genuine Naukri OTP entry screen (never matches the initial 10-digit phone input)."""
+    otp_box_selectors = [
+        "input[placeholder*='OTP' i]",
+        "input[name*='otp' i]",
+        "input.otp-input",
+        ".otp-box input",
+        "input.digit-input",
+        "input[type='tel'][maxlength='6']",
+        "input[type='number'][maxlength='6']",
+        "input[maxlength='1'][type='tel']",
+        "input[maxlength='1'][type='number']",
+    ]
+    el, _ = await _query_first_visible(page, otp_box_selectors)
+    if el:
+        try:
+            ph = (await el.get_attribute("placeholder") or "").lower()
+            if "mobile" not in ph and "10 digit" not in ph:
+                return True
+        except Exception:
+            return True
+
+    otp_text_selectors = [
+        "text=/Enter OTP/i",
+        "text=/OTP sent/i",
+        "text=/Resend OTP/i",
+        "text=/Verification Code/i",
+    ]
+    el, _ = await _query_first_visible(page, otp_text_selectors)
+    return el is not None
+
+
 @dataclass
 class PendingAuthSession:
     """Tracks an active headless browser session waiting for user OTP."""
@@ -212,19 +337,57 @@ class HeadlessAuthManager:
             await context.add_init_script(build_stealth_js(user_fp))
             page = context.pages[0] if context.pages else await context.new_page()
 
-            logger.info("Navigating to https://www.naukri.com/nlogin/login ...")
+            _log_auth(f"User {user_id}: Navigating to https://www.naukri.com/nlogin/login ...")
             await page.goto("https://www.naukri.com/nlogin/login", wait_until="domcontentloaded", timeout=45000)
-            await asyncio.sleep(2)
 
-            cookies = await context.cookies()
-            is_logged_in, _ = check_portal_login_sync("Naukri", page.url, cookies) if "nlogin" not in page.url else (False, "")
-            if is_logged_in:
-                self._save_session_marker(page, cookies, portal="Naukri", target_dir=target_session_dir)
-                await context.close()
-                await p.stop()
+            # Wait cleanly up to 15s for Naukri React login DOM or WAF block (avoid fixed 2s proxy race)
+            login_ready_selectors = [
+                "button:has-text('Use OTP')",
+                "a:has-text('Use OTP')",
+                ".otp-link",
+                "#usernameField",
+                "input[type='tel']",
+                "input[placeholder*='Email' i]",
+            ]
+            page_ready = False
+            for _ in range(30):
+                if await _is_access_denied(page):
+                    _log_auth(f"User {user_id}: Naukri nlogin returned Access Denied.")
+                    await _cleanup_playwright(context, p)
+                    return {
+                        "status": "ERROR",
+                        "message": "Naukri temporarily blocked the login page (Access Denied). Please try again in a moment.",
+                        "portal": "naukri",
+                        "user_id": user_id,
+                    }
+                cookies = await context.cookies()
+                is_logged_in, _ = check_portal_login_sync("Naukri", page.url, cookies) if "nlogin" not in page.url else (False, "")
+                if is_logged_in:
+                    self._save_session_marker(page, cookies, portal="Naukri", target_dir=target_session_dir)
+                    await _cleanup_playwright(context, p)
+                    return {
+                        "status": "SUCCESS",
+                        "message": "Already authenticated into Naukri candidate session.",
+                        "portal": "naukri",
+                        "user_id": user_id,
+                    }
+                ready_el, _ = await _query_first_visible(page, login_ready_selectors)
+                if ready_el:
+                    page_ready = True
+                    break
+                await asyncio.sleep(0.5)
+
+            if not page_ready:
+                page_title = ""
+                try:
+                    page_title = await page.title()
+                except Exception:
+                    pass
+                _log_auth(f"User {user_id}: Naukri login form did not load within 15s (title={page_title!r}, url={page.url})")
+                await _cleanup_playwright(context, p)
                 return {
-                    "status": "SUCCESS",
-                    "message": "Already authenticated into Naukri candidate session.",
+                    "status": "ERROR",
+                    "message": "Naukri login page took too long to load over proxy. Please retry.",
                     "portal": "naukri",
                     "user_id": user_id,
                 }
@@ -235,8 +398,7 @@ class HeadlessAuthManager:
                 submit_btn = await page.query_selector("button[type='submit'], .loginButton, button:has-text('Login')")
 
                 if not username_input or not password_input or not submit_btn:
-                    await context.close()
-                    await p.stop()
+                    await _cleanup_playwright(context, p)
                     return {"status": "ERROR", "message": "Naukri login fields could not be found."}
 
                 await username_input.click()
@@ -254,9 +416,9 @@ class HeadlessAuthManager:
                 await asyncio.sleep(0.5)
 
                 await submit_btn.click()
-                logger.info("Submitted login credentials, awaiting challenge / response...")
+                _log_auth(f"User {user_id}: Submitted password credentials, awaiting challenge / response...")
 
-                for _ in range(10):
+                for _ in range(15):
                     await asyncio.sleep(1)
                     curr_url = page.url.lower()
 
@@ -265,8 +427,7 @@ class HeadlessAuthManager:
                         auth_ok, reason = check_portal_login_sync("Naukri", page.url, cookies)
                         if auth_ok:
                             self._save_session_marker(page, cookies, portal="Naukri", target_dir=target_session_dir)
-                            await context.close()
-                            await p.stop()
+                            await _cleanup_playwright(context, p)
                             return {
                                 "status": "SUCCESS",
                                 "message": "Successfully logged into Naukri candidate profile!",
@@ -274,20 +435,13 @@ class HeadlessAuthManager:
                                 "user_id": user_id,
                             }
 
-                    err_el = await page.query_selector(".server-err, .err, .error-message, [class*='errorMessage']")
-                    if err_el and await err_el.is_visible():
-                        err_text = (await err_el.inner_text()).strip()
-                        if err_text:
-                            await context.close()
-                            await p.stop()
-                            return {"status": "ERROR", "message": f"Naukri Login Failed: {err_text}"}
+                    err_text = await _read_naukri_error(page)
+                    if err_text:
+                        await _cleanup_playwright(context, p)
+                        return {"status": "ERROR", "message": f"Naukri Login Failed: {err_text}"}
 
-                    otp_input = await page.query_selector(
-                        "input[placeholder*='OTP'], input[name*='otp'], .otp-input, input[type='tel'][maxlength='6'], input[type='number'][maxlength='6']"
-                    )
-                    otp_screen_text = await page.query_selector("text='Enter OTP', text='Verification Code', text='OTP sent'")
-                    if otp_input or otp_screen_text:
-                        logger.info("OTP Challenge detected on Naukri!")
+                    if await _detect_naukri_otp_screen(page):
+                        _log_auth(f"User {user_id}: OTP Challenge detected on Naukri after password submit!")
                         self._active_sessions[session_id] = PendingAuthSession(
                             session_id=session_id,
                             portal="naukri",
@@ -308,25 +462,90 @@ class HeadlessAuthManager:
                             "user_id": user_id,
                         }
 
-            if use_otp_mode or not password:
-                otp_toggle = await page.query_selector("button:has-text('Use OTP'), .otp-link, span:has-text('Use OTP')")
-                if otp_toggle:
-                    await otp_toggle.click()
-                    await asyncio.sleep(1.5)
+                await _cleanup_playwright(context, p)
+                return {
+                    "status": "ERROR",
+                    "message": "Naukri login timed out without confirmation. Please retry.",
+                    "portal": "naukri",
+                    "user_id": user_id,
+                }
 
-                mobile_input = await page.query_selector("input[type='tel'], input[placeholder*='mobile'], #usernameField")
-                get_otp_btn = await page.query_selector("button:has-text('Get OTP'), button[type='submit']")
+            # Mobile OTP Mode (must confirm Use OTP -> tel input -> Get OTP -> real OTP screen)
+            otp_toggle_selectors = [
+                "button:has-text('Use OTP')",
+                "a:has-text('Use OTP')",
+                ".otp-link",
+                "span:has-text('Use OTP')",
+                "text=/Use OTP/i",
+            ]
+            otp_toggle, toggle_sel = await _query_first_visible(page, otp_toggle_selectors)
+            if otp_toggle:
+                _log_auth(f"User {user_id}: Clicking OTP toggle ({toggle_sel})")
+                await otp_toggle.click()
 
+            mobile_input = None
+            get_otp_btn = None
+            mobile_selectors = [
+                "input[type='tel']",
+                "input[placeholder*='mobile' i]",
+                "input[placeholder*='10 digit' i]",
+            ]
+            get_otp_selectors = [
+                "button:has-text('Get OTP')",
+                "button:has-text('Send OTP')",
+            ]
+            for _ in range(20):
+                mobile_input, _ = await _query_first_visible(page, mobile_selectors)
+                get_otp_btn, _ = await _query_first_visible(page, get_otp_selectors)
                 if mobile_input and get_otp_btn:
-                    await mobile_input.click()
-                    await mobile_input.fill("")
-                    for c in identifier:
-                        await mobile_input.type(c, delay=random.uniform(25, 75))
-                    await asyncio.sleep(0.5)
-                    await get_otp_btn.click()
-                    logger.info(f"Requested OTP for {identifier}...")
-                    await asyncio.sleep(2)
+                    break
+                await asyncio.sleep(0.5)
 
+            if not mobile_input or not get_otp_btn:
+                _log_auth(
+                    f"User {user_id}: Mobile OTP form not ready (mobile_input={bool(mobile_input)}, get_otp_btn={bool(get_otp_btn)})"
+                )
+                await _cleanup_playwright(context, p)
+                return {
+                    "status": "ERROR",
+                    "message": "Could not open Naukri Mobile OTP form (page timed out or layout blocked). Please retry.",
+                    "portal": "naukri",
+                    "user_id": user_id,
+                }
+
+            await mobile_input.click()
+            await mobile_input.fill("")
+            for c in identifier:
+                await mobile_input.type(c, delay=random.uniform(25, 75))
+            await asyncio.sleep(0.4)
+            await get_otp_btn.click()
+            _log_auth(f"User {user_id}: Clicked Get OTP for {identifier[:4]}***")
+
+            # Verify Naukri actually transitioned to OTP screen instead of error/CAPTCHA/block
+            for _ in range(24):
+                await asyncio.sleep(0.5)
+                if await _is_access_denied(page):
+                    _log_auth(f"User {user_id}: Naukri blocked Get OTP request (Access Denied).")
+                    await _cleanup_playwright(context, p)
+                    return {
+                        "status": "ERROR",
+                        "message": "Naukri temporarily blocked the OTP request (Access Denied). Please try again shortly.",
+                        "portal": "naukri",
+                        "user_id": user_id,
+                    }
+
+                if await _detect_naukri_captcha(page):
+                    _log_auth(f"User {user_id}: CAPTCHA detected after clicking Get OTP.")
+                    await _cleanup_playwright(context, p)
+                    return {
+                        "status": "ERROR",
+                        "message": "Naukri triggered a CAPTCHA check on OTP request. Please retry in a few minutes.",
+                        "portal": "naukri",
+                        "user_id": user_id,
+                    }
+
+                if await _detect_naukri_otp_screen(page):
+                    _log_auth(f"User {user_id}: Confirmed Naukri OTP input screen is visible!")
                     self._active_sessions[session_id] = PendingAuthSession(
                         session_id=session_id,
                         portal="naukri",
@@ -347,23 +566,23 @@ class HeadlessAuthManager:
                         "user_id": user_id,
                     }
 
-            self._active_sessions[session_id] = PendingAuthSession(
-                session_id=session_id,
-                portal="naukri",
-                identifier=identifier,
-                playwright=p,
-                context=context,
-                page=page,
-                created_at=time.time(),
-                user_id=user_id,
-                session_dir=target_session_dir,
-                lock_held=True,
-            )
+                err_text = await _read_naukri_error(page)
+                if err_text:
+                    _log_auth(f"User {user_id}: Naukri returned OTP error: {err_text}")
+                    await _cleanup_playwright(context, p)
+                    return {
+                        "status": "ERROR",
+                        "message": f"Naukri could not send OTP: {err_text}",
+                        "portal": "naukri",
+                        "user_id": user_id,
+                    }
+
+            _log_auth(f"User {user_id}: Get OTP clicked but Naukri OTP screen did not appear within 12s (url={page.url})")
+            await _cleanup_playwright(context, p)
             return {
-                "status": "OTP_REQUIRED",
-                "session_id": session_id,
+                "status": "ERROR",
+                "message": "Naukri did not confirm OTP dispatch. Make sure this 10-digit mobile number is registered & verified on Naukri, then retry.",
                 "portal": "naukri",
-                "message": "Verification code requested. Please enter the OTP sent to your phone.",
                 "user_id": user_id,
             }
 
@@ -483,11 +702,10 @@ class HeadlessAuthManager:
                         "user_id": session.user_id,
                     }
 
-                err_el = await page.query_selector(".server-err, .err, [class*='error'], text='Invalid OTP', text='Incorrect OTP'")
-                if err_el and await err_el.is_visible():
-                    err_msg = (await err_el.inner_text()).strip()
-                    if err_msg and any(w in err_msg.lower() for w in ["otp", "invalid", "incorrect"]):
-                        return {"status": "ERROR", "message": f"Verification failed: {err_msg}"}
+                err_msg = await _read_naukri_error(page)
+                if err_msg and any(w in err_msg.lower() for w in ["otp", "invalid", "incorrect", "expired"]):
+                    _log_auth(f"User {session.user_id}: Naukri OTP verification rejected: {err_msg}")
+                    return {"status": "ERROR", "message": f"Verification failed: {err_msg}"}
 
             cookies = await context.cookies()
             auth_ok, auth_reason = check_portal_login_sync("Naukri", page.url, cookies)
@@ -841,8 +1059,11 @@ class HeadlessAuthManager:
                         "user_id": session.user_id,
                     }
 
-                err_el = await page.query_selector(".error-message, [class*='error'], text='Invalid code', text='Incorrect code', text='Code expired'")
-                if err_el and await err_el.is_visible():
+                err_el, _ = await _query_first_visible(
+                    page,
+                    [".error-message", "[class*='error']", "text='Invalid code'", "text='Incorrect code'", "text='Code expired'"],
+                )
+                if err_el:
                     err_msg = (await err_el.inner_text()).strip()
                     if err_msg and any(w in err_msg.lower() for w in ["code", "invalid", "incorrect", "expired"]):
                         return {"status": "ERROR", "message": f"Verification failed: {err_msg}"}
