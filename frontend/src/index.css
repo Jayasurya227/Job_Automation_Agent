@@ -906,6 +906,112 @@ body {
   transform: translateY(-1px);
 }
 
+/* Smart 3-Step Setup & Health Checklist Card */
+.setup-checklist-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: 14px;
+  background: rgba(240, 253, 244, 0.88);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1.5px solid rgba(34, 197, 94, 0.35);
+  box-shadow: 0 4px 14px rgba(22, 163, 74, 0.08);
+  animation: fadeInAlert 0.25s ease-out;
+}
+
+.setup-checklist-card.is-expired {
+  background: rgba(254, 243, 199, 0.90);
+  border-color: rgba(251, 191, 36, 0.55);
+  box-shadow: 0 4px 14px rgba(180, 83, 9, 0.08);
+}
+
+.setup-checklist-card.is-expired .session-warning-icon {
+  background: rgba(245, 158, 11, 0.20);
+}
+
+.setup-checklist-card:not(.is-expired) .session-warning-icon {
+  background: rgba(34, 197, 94, 0.16);
+}
+
+.setup-checklist-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.setup-checklist-heading {
+  font-size: 0.78rem;
+  color: #166534;
+  line-height: 1.35;
+}
+
+.setup-checklist-card.is-expired .setup-checklist-heading {
+  color: #78350f;
+}
+
+.setup-checklist-steps {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.setup-step-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 9999px;
+  font-size: 0.75rem;
+  font-weight: 700;
+  white-space: nowrap;
+  transition: all 0.18s ease;
+  border: 1px solid transparent;
+}
+
+.setup-step-pill.is-done {
+  background: rgba(22, 163, 74, 0.14);
+  color: #15803d;
+  border-color: rgba(22, 163, 74, 0.30);
+  cursor: default;
+}
+
+.setup-step-pill.is-pending {
+  background: #16a34a;
+  color: #ffffff;
+  border-color: rgba(21, 128, 61, 0.6);
+  cursor: pointer;
+  box-shadow: 0 2px 6px rgba(22, 163, 74, 0.22);
+}
+
+.setup-step-pill.is-pending:hover {
+  background: #15803d;
+  transform: translateY(-1px);
+  box-shadow: 0 4px 10px rgba(22, 163, 74, 0.3);
+}
+
+.setup-step-pill.is-pending-warn {
+  background: #f59e0b;
+  color: #ffffff;
+  border-color: rgba(217, 119, 6, 0.6);
+  cursor: pointer;
+  box-shadow: 0 2px 6px rgba(180, 83, 9, 0.22);
+}
+
+.setup-step-pill.is-pending-warn:hover {
+  background: #d97706;
+  transform: translateY(-1px);
+  box-shadow: 0 4px 10px rgba(180, 83, 9, 0.3);
+}
+
+.setup-step-arrow {
+  opacity: 0.9;
+}
+
 /* Pipeline Controls Bar - Modern Glassmorphic & Mobile-Ready */
 .pipeline-controls-bar {
   display: flex;
@@ -2174,6 +2280,24 @@ body {
     font-size: 0.72rem !important;
   }
   .session-reconnect-btn {
+    width: 100% !important;
+    justify-content: center !important;
+    height: 28px !important;
+    font-size: 0.72rem !important;
+  }
+  .setup-checklist-card {
+    padding: 9px 10px !important;
+    gap: 8px !important;
+  }
+  .setup-checklist-heading {
+    font-size: 0.72rem !important;
+  }
+  .setup-checklist-steps {
+    flex-direction: column !important;
+    align-items: stretch !important;
+    gap: 6px !important;
+  }
+  .setup-step-pill {
     width: 100% !important;
     justify-content: center !important;
     height: 28px !important;

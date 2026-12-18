@@ -27,7 +27,11 @@ import {
   ExternalLink,
   Clock,
   History,
-  TrendingUp
+  TrendingUp,
+  CheckCircle2,
+  Circle,
+  FileText,
+  Power
 } from 'lucide-react';
 
 export default function App() {
@@ -422,6 +426,12 @@ export default function App() {
     setSettingsTab('naukri');
   }, []);
 
+  // Dynamic Navigation Handler to redirect to Profile & Resume settings
+  const handleRedirectToProfileSettings = useCallback(() => {
+    setActiveTab('settings');
+    setSettingsTab('profile');
+  }, []);
+
   // 1-Click Instant Autonomous Discovery (Bypasses popup modal, uses saved profile directly)
   const handleInstantDiscover = useCallback(async (isAutoTrigger = false) => {
     if (isDiscovering) return;
@@ -813,38 +823,94 @@ export default function App() {
         {/* TAB 1: PIPELINE BOARD */}
         {activeTab === 'pipeline' && (
           <div className="tab-pane-container" style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
-            {/* 1. Live Naukri Session Warning Banner (Strictly Shown ONLY on Expired or Not Connected) */}
+            {/* 1. Smart 3-Step Setup & Naukri Health Checklist (Auto-hidden once all 3 steps are active) */}
             {(() => {
-              if (naukriSession?.connected && !naukriSession?.expired) {
+              if (!metrics || !naukriSession || !profile) {
                 return null;
               }
-              const isExpired = Boolean(naukriSession?.expired);
-              const title = isExpired ? 'Naukri Connection Lost (Expired)' : 'Naukri Account Not Connected';
-              const desc = isExpired 
-                ? `Your Naukri session has expired (${naukriSession?.age_days || 0}d old). Re-connect via Mobile OTP in Settings.`
-                : 'Connect your registered mobile number via SMS OTP in Settings to start autonomous Naukri job applications.';
-              const btnText = isExpired ? 'Re-connect Naukri (OTP)' : 'Connect Naukri (OTP)';
+              const hasResume = Boolean(metrics?.has_uploaded_resume);
+              const isNaukriConnected = Boolean(naukriSession?.connected && !naukriSession?.expired);
+              const isNaukriExpired = Boolean(naukriSession?.expired);
+              const isAutopilotOn = Boolean(autoDiscoverEnabled);
+
+              const completedCount = (hasResume ? 1 : 0) + (isNaukriConnected ? 1 : 0) + (isAutopilotOn ? 1 : 0);
+              if (completedCount === 3) {
+                return null;
+              }
+
+              const headerTitle = isNaukriExpired
+                ? `Naukri Session Expired (${naukriSession?.age_days || 0}d old)`
+                : `Quick Setup Checklist (${completedCount}/3 Complete)`;
+              const headerSubtitle = isNaukriExpired
+                ? 'Re-connect Naukri via OTP and complete the remaining steps to keep Auto-Apply running.'
+                : 'Complete these steps once so your AI agent can discover and apply to Naukri jobs automatically.';
 
               return (
-                <div className="naukri-session-warning-card">
-                  <div className="session-warning-left">
-                    <div className="session-warning-icon">
-                      <AlertTriangle size={15} color="#b45309" />
-                    </div>
-                    <div className="session-warning-text">
-                      <strong>{title}:</strong>{' '}
-                      <span>{desc}</span>
+                <div
+                  className={`setup-checklist-card ${isNaukriExpired ? 'is-expired' : ''}`}
+                  data-testid="setup-checklist-card"
+                >
+                  <div className="setup-checklist-header">
+                    <div className="session-warning-left">
+                      <div className="session-warning-icon">
+                        {isNaukriExpired ? (
+                          <AlertTriangle size={15} color="#b45309" />
+                        ) : (
+                          <Sparkles size={15} color="#15803d" />
+                        )}
+                      </div>
+                      <div className="setup-checklist-heading">
+                        <strong>{headerTitle}:</strong>{' '}
+                        <span>{headerSubtitle}</span>
+                      </div>
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    className="session-reconnect-btn"
-                    onClick={handleRedirectToPortalSettings}
-                    title="Go to Settings > Portal Accounts"
-                  >
-                    <span>{btnText}</span>
-                    <ExternalLink size={12} />
-                  </button>
+
+                  <div className="setup-checklist-steps">
+                    {/* Step 1: Upload Resume */}
+                    <button
+                      type="button"
+                      className={`setup-step-pill ${hasResume ? 'is-done' : 'is-pending'}`}
+                      onClick={hasResume ? undefined : handleRedirectToProfileSettings}
+                      disabled={hasResume}
+                      title={hasResume ? 'Master resume uploaded' : 'Go to Settings > Profile & Resume'}
+                    >
+                      {hasResume ? <CheckCircle2 size={14} /> : <FileText size={14} />}
+                      <span>{hasResume ? '1. Resume Uploaded' : '1. Upload Resume'}</span>
+                      {!hasResume && <ExternalLink size={11} className="setup-step-arrow" />}
+                    </button>
+
+                    {/* Step 2: Connect Naukri */}
+                    <button
+                      type="button"
+                      className={`setup-step-pill ${isNaukriConnected ? 'is-done' : 'is-pending-warn'}`}
+                      onClick={isNaukriConnected ? undefined : handleRedirectToPortalSettings}
+                      disabled={isNaukriConnected}
+                      title={isNaukriConnected ? 'Naukri session active' : 'Go to Settings > Portal Accounts'}
+                    >
+                      {isNaukriConnected ? <CheckCircle2 size={14} /> : <Circle size={14} />}
+                      <span>
+                        {isNaukriConnected
+                          ? '2. Naukri Connected'
+                          : isNaukriExpired
+                            ? '2. Re-connect Naukri (OTP)'
+                            : '2. Connect Naukri (OTP)'}
+                      </span>
+                      {!isNaukriConnected && <ExternalLink size={11} className="setup-step-arrow" />}
+                    </button>
+
+                    {/* Step 3: Turn ON Auto-Pilot */}
+                    <button
+                      type="button"
+                      className={`setup-step-pill ${isAutopilotOn ? 'is-done' : 'is-pending'}`}
+                      onClick={isAutopilotOn ? undefined : handleToggleAutopilot}
+                      disabled={isAutopilotOn}
+                      title={isAutopilotOn ? 'Auto-Pilot enabled' : 'Click to turn ON Auto-Pilot (9 AM – 9 PM)'}
+                    >
+                      {isAutopilotOn ? <CheckCircle2 size={14} /> : <Power size={14} />}
+                      <span>{isAutopilotOn ? '3. Auto-Pilot ON' : '3. Turn ON Auto-Pilot'}</span>
+                    </button>
+                  </div>
                 </div>
               );
             })()}
@@ -1169,7 +1235,10 @@ export default function App() {
               <ProfileEditor
                 inline={true}
                 notify={notify}
-                onProfileUpdated={(updated) => setProfile(updated)}
+                onProfileUpdated={(updated) => {
+                  setProfile(updated);
+                  api.getMetrics().then(setMetrics).catch(() => {});
+                }}
               />
             ) : settingsTab === 'naukri' ? (
               <AccountsSettings notify={notify} />

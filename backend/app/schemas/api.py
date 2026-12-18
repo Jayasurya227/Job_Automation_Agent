@@ -105,6 +105,7 @@ class PipelineMetrics(BaseModel):
     max_daily_apps: Optional[int] = 7
     interview_count: int
     offer_count: int
+    has_uploaded_resume: bool = False
 
 class DiscoverJobsRequest(BaseModel):
     """Payload to trigger multi-portal job discovery and autonomous ingestion."""

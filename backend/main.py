@@ -685,6 +685,13 @@ def get_pipeline_metrics(db: DbSession, current_user: CurrentUser):
     except Exception:
         pass
 
+    has_uploaded_resume = False
+    try:
+        from app.core.user_storage import get_user_resume
+        has_uploaded_resume = get_user_resume(user_id) is not None
+    except Exception:
+        pass
+
     return PipelineMetrics(
         total_jobs=total,
         average_match_score=avg_score,
@@ -693,7 +700,8 @@ def get_pipeline_metrics(db: DbSession, current_user: CurrentUser):
         applied_today=applied_today,
         max_daily_apps=max_daily,
         interview_count=interview_count,
-        offer_count=offer_count
+        offer_count=offer_count,
+        has_uploaded_resume=has_uploaded_resume,
     )
 
 
