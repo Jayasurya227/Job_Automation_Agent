@@ -349,7 +349,7 @@ def run_application_workflow(
     state["screening_answers"] = form_answers
 
     # 6. Branch on what the filler actually did
-    if res.status == "SUBMITTED":
+    if res.status in ("SUBMITTED", "ALREADY_APPLIED"):
         # Filler confirmed submission (autonomous mode, or the portal already shows it as applied)
         state["human_approved"] = True
         state["status"] = "SUBMITTED"
@@ -540,7 +540,7 @@ def resume_application_workflow(
 
     state["confirmation_snapshot_path"] = res.confirmation_snapshot_path
 
-    if res.status != "SUBMITTED":
+    if res.status not in ("SUBMITTED", "ALREADY_APPLIED"):
         _mark_blocked(
             state,
             status=res.status,

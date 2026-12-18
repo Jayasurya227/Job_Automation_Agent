@@ -15,7 +15,7 @@ import logging
 import asyncio
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Dict, Optional, Any, Tuple
+from typing import Dict, List, Optional, Any, Tuple
 from dataclasses import dataclass
 
 from playwright.async_api import async_playwright, BrowserContext, Page, Playwright
@@ -237,6 +237,126 @@ async def _click_locator_safely(
     return None
 
 
+_LOCK_ACQUIRE_TIMEOUT_SECONDS = 25.0
+
+
+async def _acquire_auth_lock(user_id: int) -> Tuple[Optional[Any], Optional[Dict[str, Any]]]:
+    """Acquires per-user browser lock with extended timeout, or returns structured busy error."""
+    from app.core.user_storage import get_user_browser_lock
+    user_lock = get_user_browser_lock(user_id)
+    acquired = await asyncio.to_thread(user_lock.acquire, True, _LOCK_ACQUIRE_TIMEOUT_SECONDS)
+    if not acquired:
+        return None, {
+            "status": "ERROR",
+            "message": f"Browser session for User {user_id} is currently busy with another operation (Discover/Sync). Please wait 20-30s and retry once.",
+            "user_id": user_id,
+        }
+    return user_lock, None
+
+
+async def _launch_and_navigate_with_south_fallback(
+    target_session_dir: Path,
+    user_id: int,
+    urls: List[str],
+    portal_label: str = "Naukri",
+    nav_timeout_ms: int = 35000,
+    check_access_denied: bool = False,
+) -> Tuple[Playwright, BrowserContext, Page]:
+    """
+    Launches persistent headless Chromium and navigates to target portal login URL.
+    On proxy tunnel/timeout or Akamai Access Denied errors, cleanly closes the failed
+    browser context and retries using South Main Cities backup proxies (never North India).
+    """
+    from app.config import (
+        get_playwright_proxy_fallback_configs,
+        is_proxy_tunnel_error,
+        mark_sticky_proxy_failed,
+    )
+
+    candidates = get_playwright_proxy_fallback_configs(user_id=user_id, allow_all_india=False)
+    attempts: List[Optional[Dict[str, str]]] = list(candidates)[:4] if candidates else [None]
+
+    launch_args = list(get_stealth_chromium_args())
+    launch_args.extend(["--no-first-run", "--no-default-browser-check"])
+    user_fp = get_user_fingerprint(user_id)
+    user_vp = get_user_viewport(user_id)
+
+    total = len(attempts)
+    for idx, proxy_cfg in enumerate(attempts):
+        p: Optional[Playwright] = None
+        context: Optional[BrowserContext] = None
+        try:
+            p = await async_playwright().start()
+            launch_kwargs: Dict[str, Any] = {
+                "user_data_dir": str(target_session_dir),
+                "headless": True,
+                "args": launch_args,
+                "user_agent": user_fp["user_agent"],
+                "viewport": user_vp,
+                "locale": "en-US",
+                "timezone_id": "Asia/Kolkata",
+                "ignore_https_errors": True,
+            }
+            if proxy_cfg:
+                launch_kwargs["proxy"] = proxy_cfg
+
+            for ch in ["chrome", "msedge", None]:
+                try:
+                    kw = dict(launch_kwargs)
+                    if ch:
+                        kw["channel"] = ch
+                    context = await p.chromium.launch_persistent_context(**kw)
+                    break
+                except Exception as e:
+                    logger.debug(f"Could not launch channel={ch}: {e}")
+
+            if not context:
+                context = await p.chromium.launch_persistent_context(**launch_kwargs)
+
+            await context.add_init_script(build_stealth_js(user_fp))
+            page = context.pages[0] if context.pages else await context.new_page()
+
+            nav_success = False
+            nav_err_inner: Optional[Exception] = None
+            for target_url in urls:
+                try:
+                    _log_auth(f"User {user_id}: Navigating to {target_url} ...")
+                    await page.goto(target_url, wait_until="domcontentloaded", timeout=nav_timeout_ms)
+                    nav_success = True
+                    break
+                except Exception as inner_e:
+                    nav_err_inner = inner_e
+                    logger.debug(f"{portal_label} nav notice ({target_url}): {inner_e}")
+
+            if not nav_success and nav_err_inner is not None:
+                raise nav_err_inner
+
+            if check_access_denied and await _is_access_denied(page):
+                _log_auth(f"User {user_id}: {portal_label} returned Access Denied on proxy attempt {idx + 1}/{total}.")
+                await _cleanup_playwright(context, p)
+                if idx == 0 and proxy_cfg:
+                    mark_sticky_proxy_failed(user_id)
+                if idx < total - 1:
+                    continue
+                raise RuntimeError(f"{portal_label} temporarily blocked the login page (Access Denied). Please try again in a moment.")
+
+            return p, context, page
+        except Exception as err:
+            await _cleanup_playwright(context, p)
+            if idx == 0 and proxy_cfg and (is_proxy_tunnel_error(err) or "timeout" in str(err).lower()):
+                mark_sticky_proxy_failed(user_id)
+            can_retry = (
+                idx < total - 1
+                and (is_proxy_tunnel_error(err) or "timeout" in str(err).lower())
+            )
+            if can_retry:
+                _log_auth(f"User {user_id}: {portal_label} proxy attempt {idx + 1}/{total} failed ({err}); retrying via backup South IP...")
+                continue
+            raise
+
+    raise RuntimeError(f"Unable to launch {portal_label} headless session for User {user_id}.")
+
+
 @dataclass
 class PendingAuthSession:
     """Tracks an active headless browser session waiting for user OTP."""
@@ -357,59 +477,22 @@ class HeadlessAuthManager:
         target_session_dir = get_user_browser_session_dir(user_id)
         sanitize_session_preferences(target_session_dir)
 
-        from app.core.user_storage import get_user_browser_lock
-        user_lock = get_user_browser_lock(user_id)
-        acquired = await asyncio.to_thread(user_lock.acquire, True, 10.0)
-        if not acquired:
-            return {
-                "status": "ERROR",
-                "message": f"Browser session for User {user_id} is currently busy with another operation. Please retry in a few moments.",
-                "user_id": user_id,
-            }
+        user_lock, lock_err = await _acquire_auth_lock(user_id)
+        if lock_err:
+            return lock_err
         lock_held = True
 
         p = None
         context = None
         try:
-            p = await async_playwright().start()
-            launch_args = list(get_stealth_chromium_args())
-            launch_args.extend(["--no-first-run", "--no-default-browser-check"])
-
-            from app.config import get_playwright_proxy_config
-            proxy_cfg = get_playwright_proxy_config(user_id=user_id)
-
-            user_fp = get_user_fingerprint(user_id)
-            launch_kwargs = {
-                "user_data_dir": str(target_session_dir),
-                "headless": True,
-                "args": launch_args,
-                "user_agent": user_fp["user_agent"],
-                "viewport": get_user_viewport(user_id),
-                "locale": "en-US",
-                "timezone_id": "Asia/Kolkata",
-                "ignore_https_errors": True,
-            }
-            if proxy_cfg:
-                launch_kwargs["proxy"] = proxy_cfg
-
-            for ch in ["chrome", "msedge", None]:
-                try:
-                    kw = dict(launch_kwargs)
-                    if ch:
-                        kw["channel"] = ch
-                    context = await p.chromium.launch_persistent_context(**kw)
-                    break
-                except Exception as e:
-                    logger.debug(f"Could not launch channel={ch}: {e}")
-
-            if not context:
-                context = await p.chromium.launch_persistent_context(**launch_kwargs)
-
-            await context.add_init_script(build_stealth_js(user_fp))
-            page = context.pages[0] if context.pages else await context.new_page()
-
-            _log_auth(f"User {user_id}: Navigating to https://www.naukri.com/nlogin/login ...")
-            await page.goto("https://www.naukri.com/nlogin/login", wait_until="domcontentloaded", timeout=45000)
+            p, context, page = await _launch_and_navigate_with_south_fallback(
+                target_session_dir=target_session_dir,
+                user_id=user_id,
+                urls=["https://www.naukri.com/nlogin/login"],
+                portal_label="Naukri",
+                nav_timeout_ms=35000,
+                check_access_denied=True,
+            )
 
             # Wait cleanly up to 15s for Naukri React login DOM or WAF block (avoid fixed 2s proxy race)
             login_ready_selectors = [
@@ -833,63 +916,22 @@ class HeadlessAuthManager:
         target_session_dir = get_user_indeed_session_dir(user_id)
         sanitize_session_preferences(target_session_dir)
 
-        from app.core.user_storage import get_user_browser_lock
-        user_lock = get_user_browser_lock(user_id)
-        acquired = await asyncio.to_thread(user_lock.acquire, True, 10.0)
-        if not acquired:
-            return {
-                "status": "ERROR",
-                "message": f"Browser session for User {user_id} is currently busy with another operation. Please retry in a few moments.",
-                "user_id": user_id,
-            }
+        user_lock, lock_err = await _acquire_auth_lock(user_id)
+        if lock_err:
+            return lock_err
         lock_held = True
 
         p = None
         context = None
         try:
-            p = await async_playwright().start()
-            launch_args = list(get_stealth_chromium_args())
-            launch_args.extend(["--no-first-run", "--no-default-browser-check"])
-
-            from app.config import get_playwright_proxy_config
-            proxy_cfg = get_playwright_proxy_config(user_id=user_id)
-
-            user_fp = get_user_fingerprint(user_id)
-            launch_kwargs = {
-                "user_data_dir": str(target_session_dir),
-                "headless": True,
-                "args": launch_args,
-                "user_agent": user_fp["user_agent"],
-                "viewport": get_user_viewport(user_id),
-                "locale": "en-US",
-                "timezone_id": "Asia/Kolkata",
-                "ignore_https_errors": True,
-            }
-            if proxy_cfg:
-                launch_kwargs["proxy"] = proxy_cfg
-
-            for ch in ["chrome", "msedge", None]:
-                try:
-                    kw = dict(launch_kwargs)
-                    if ch:
-                        kw["channel"] = ch
-                    context = await p.chromium.launch_persistent_context(**kw)
-                    break
-                except Exception as e:
-                    logger.debug(f"Could not launch channel={ch}: {e}")
-
-            if not context:
-                context = await p.chromium.launch_persistent_context(**launch_kwargs)
-
-            await context.add_init_script(build_stealth_js(user_fp))
-            page = context.pages[0] if context.pages else await context.new_page()
-
-            logger.info("Navigating to https://secure.indeed.com/auth ...")
-            try:
-                await page.goto("https://secure.indeed.com/auth", wait_until="domcontentloaded", timeout=45000)
-            except Exception as nav_e:
-                logger.debug(f"Nav notice (trying in.indeed.com/account/login): {nav_e}")
-                await page.goto("https://in.indeed.com/account/login", wait_until="domcontentloaded", timeout=45000)
+            p, context, page = await _launch_and_navigate_with_south_fallback(
+                target_session_dir=target_session_dir,
+                user_id=user_id,
+                urls=["https://secure.indeed.com/auth", "https://in.indeed.com/account/login"],
+                portal_label="Indeed",
+                nav_timeout_ms=35000,
+                check_access_denied=False,
+            )
             await asyncio.sleep(2)
 
             cookies = await context.cookies()

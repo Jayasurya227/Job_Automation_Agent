@@ -185,55 +185,82 @@ def boost_naukri_profile(
         logger.info("🚀 Launching Naukri Profile Booster Engine...")
 
         try:
+            from app.config import (
+                get_playwright_proxy_fallback_configs,
+                is_proxy_tunnel_error,
+                mark_sticky_proxy_failed,
+            )
             user_fp = get_user_fingerprint(user_id)
+            candidates = get_playwright_proxy_fallback_configs(user_id=user_id, allow_all_india=False)
+            proxy_attempts = list(candidates)[:4] if candidates else [None]
+
             with sync_playwright() as p:
-                context = None
                 launch_args = list(get_stealth_chromium_args())
-                for ch in ["chrome", None]:
-                    try:
-                        kwargs = {
-                            "user_data_dir": str(session_dir),
-                            "headless": True,
-                            "args": launch_args,
-                            "user_agent": user_fp["user_agent"],
-                            "viewport": get_user_viewport(user_id),
-                            "locale": "en-US",
-                            "timezone_id": "Asia/Kolkata",
-                            "ignore_https_errors": True,
+                total_attempts = len(proxy_attempts)
+
+                for attempt_idx, proxy_cfg in enumerate(proxy_attempts):
+                    context = None
+                    for ch in ["chrome", None]:
+                        try:
+                            kwargs = {
+                                "user_data_dir": str(session_dir),
+                                "headless": True,
+                                "args": launch_args,
+                                "user_agent": user_fp["user_agent"],
+                                "viewport": get_user_viewport(user_id),
+                                "locale": "en-US",
+                                "timezone_id": "Asia/Kolkata",
+                                "ignore_https_errors": True,
+                            }
+                            if proxy_cfg:
+                                kwargs["proxy"] = proxy_cfg
+                                logger.info(
+                                    f"Booster routing traffic via proxy "
+                                    f"(attempt {attempt_idx + 1}/{total_attempts}): {proxy_cfg.get('server')}"
+                                )
+                            if ch:
+                                kwargs["channel"] = ch
+                            context = p.chromium.launch_persistent_context(**kwargs)
+                            break
+                        except Exception as launch_err:
+                            logger.debug(f"Could not launch browser with channel '{ch}': {launch_err}")
+
+                    if context is None:
+                        return {
+                            "status": "error",
+                            "message": "Failed to launch browser engine (neither Chrome nor Chromium could be started)."
                         }
 
-                        from app.config import get_playwright_proxy_config
-                        proxy_cfg = get_playwright_proxy_config(user_id=user_id)
-                        if proxy_cfg:
-                            kwargs["proxy"] = proxy_cfg
-                            logger.info(f"Booster routing traffic via proxy: {proxy_cfg.get('server')}")
+                    try:
+                        context.add_init_script(build_stealth_js(user_fp))
+                        # Skip Playwright context.route("**/*", ...) on Naukri so Akamai/SPA profile page loads cleanly.
+                        page = context.pages[0] if context.pages else context.new_page()
 
-                        if ch:
-                            kwargs["channel"] = ch
-                        context = p.chromium.launch_persistent_context(**kwargs)
+                        logger.info("Warming authenticated session via Naukri Homepage...")
+                        try:
+                            page.goto("https://www.naukri.com/mnjuser/homepage", timeout=30000, wait_until="domcontentloaded")
+                            page.wait_for_timeout(2000)
+                        except Exception as warm_err:
+                            logger.debug(f"Booster warm-up notice: {warm_err}")
+
+                        logger.info("Navigating to candidate Profile page...")
+                        page.goto("https://www.naukri.com/mnjuser/profile", timeout=35000, wait_until="domcontentloaded")
                         break
-                    except Exception as launch_err:
-                        logger.debug(f"Could not launch browser with channel '{ch}': {launch_err}")
+                    except Exception as nav_err:
+                        try:
+                            context.close()
+                        except Exception:
+                            pass
+                        if (is_proxy_tunnel_error(nav_err) or "timeout" in str(nav_err).lower()) and attempt_idx < total_attempts - 1:
+                            if attempt_idx == 0 and proxy_cfg:
+                                mark_sticky_proxy_failed(user_id)
+                            logger.warning(
+                                f"Booster proxy attempt {attempt_idx + 1}/{total_attempts} failed ({nav_err}); "
+                                "retrying via backup South IP..."
+                            )
+                            continue
+                        raise
 
-                if context is None:
-                    return {
-                        "status": "error",
-                        "message": "Failed to launch browser engine (neither Chrome nor Chromium could be started)."
-                    }
-
-                context.add_init_script(build_stealth_js(user_fp))
-                # Skip Playwright context.route("**/*", ...) on Naukri so Akamai/SPA profile page loads cleanly.
-                page = context.pages[0] if context.pages else context.new_page()
-
-                logger.info("Warming authenticated session via Naukri Homepage...")
-                try:
-                    page.goto("https://www.naukri.com/mnjuser/homepage", timeout=30000, wait_until="domcontentloaded")
-                    page.wait_for_timeout(2000)
-                except Exception as warm_err:
-                    logger.debug(f"Booster warm-up notice: {warm_err}")
-
-                logger.info("Navigating to candidate Profile page...")
-                page.goto("https://www.naukri.com/mnjuser/profile", timeout=35000, wait_until="domcontentloaded")
                 try:
                     page.wait_for_selector("input[type='file'].upload-input, input[type='file']", timeout=10000)
                 except Exception:

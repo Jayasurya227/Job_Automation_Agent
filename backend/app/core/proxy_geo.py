@@ -14,7 +14,7 @@ import logging
 import threading
 import urllib.request
 from pathlib import Path
-from typing import Any, Callable, Dict, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 logger = logging.getLogger("core.proxy_geo")
 
@@ -26,6 +26,28 @@ SUPPORTED_METRO_CITIES: Tuple[str, ...] = (
     "pune",
     "delhi",
 )
+
+SOUTH_MAIN_CITIES: Tuple[str, ...] = (
+    "hyderabad",
+    "bangalore",
+    "chennai",
+)
+
+
+def get_south_fallback_cities(primary_city: Optional[str] = None) -> List[str]:
+    """
+    Returns ordered fallback metro cities anchored to South Indian main hubs
+    ('hyderabad', 'bangalore', 'chennai'), starting with primary_city when valid.
+    Never introduces non-South cities such as Delhi or Mumbai as fallbacks.
+    """
+    clean = (primary_city or "").strip().lower()
+    ordered: List[str] = []
+    if clean in SUPPORTED_METRO_CITIES:
+        ordered.append(clean)
+    for city in SOUTH_MAIN_CITIES:
+        if city not in ordered:
+            ordered.append(city)
+    return ordered
 
 _IGNORED_LOCATION_TOKENS = {
     "",

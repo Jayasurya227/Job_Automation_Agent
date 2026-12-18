@@ -531,7 +531,7 @@ class EasyApplyFiller:
                 logger.info(f"[{tid}] Job already applied on Naukri.")
                 context.close()
                 return FormFillResult(
-                    status="SUBMITTED",
+                    status="ALREADY_APPLIED",
                     thread_id=tid,
                     job_title=job_title,
                     company_name=company_name,
@@ -1362,6 +1362,65 @@ class EasyApplyFiller:
                 "ignore_https_errors": True,
             }
 
+            # Specialized handler for live Naukri applications with South-Only Proxy Fallback
+            if "naukri.com" in target_url_or_path.lower():
+                from app.config import (
+                    get_playwright_proxy_fallback_configs,
+                    is_proxy_tunnel_error,
+                    mark_sticky_proxy_failed,
+                )
+                candidates = get_playwright_proxy_fallback_configs(user_id=self.user_id, allow_all_india=False)
+                naukri_attempts = list(candidates)[:4] if candidates else [None]
+
+                for attempt_idx, p_cfg in enumerate(naukri_attempts):
+                    ctx_kwargs = dict(launch_kwargs)
+                    if p_cfg:
+                        ctx_kwargs["proxy"] = p_cfg
+                        logger.info(
+                            f"[{tid}] Applier routing Naukri traffic via proxy "
+                            f"(attempt {attempt_idx + 1}/{len(naukri_attempts)}): {p_cfg.get('server')}"
+                        )
+                    else:
+                        ctx_kwargs.pop("proxy", None)
+
+                    try:
+                        context = p.chromium.launch_persistent_context(**ctx_kwargs)
+                    except Exception:
+                        ctx_kwargs.pop("channel", None)
+                        context = p.chromium.launch_persistent_context(**ctx_kwargs)
+
+                    context.add_init_script(build_stealth_js(user_fp))
+                    page = context.pages[0] if context.pages else context.new_page()
+
+                    res = self._apply_naukri_live(
+                        page=page,
+                        context=context,
+                        target_url=target_url_or_path,
+                        job_title=job_title,
+                        company_name=company_name,
+                        tid=tid,
+                        snapshot_file=snapshot_file,
+                        confirmed_snapshot_file=confirmed_snapshot_file,
+                        auto_submit=auto_submit,
+                    )
+                    if (
+                        res.status == "NAVIGATION_FAILED"
+                        and (is_proxy_tunnel_error(res.error_message) or "timeout" in (res.error_message or "").lower())
+                        and attempt_idx < len(naukri_attempts) - 1
+                    ):
+                        if attempt_idx == 0 and p_cfg:
+                            mark_sticky_proxy_failed(self.user_id)
+                        logger.warning(
+                            f"[{tid}] Naukri proxy attempt {attempt_idx + 1}/{len(naukri_attempts)} failed "
+                            f"({res.error_message}); retrying via backup South IP..."
+                        )
+                        try:
+                            context.close()
+                        except Exception:
+                            pass
+                        continue
+                    return res
+
             from app.config import get_playwright_proxy_config
             proxy_cfg = get_playwright_proxy_config(user_id=self.user_id)
             if proxy_cfg:
@@ -1377,20 +1436,6 @@ class EasyApplyFiller:
             context.add_init_script(build_stealth_js(user_fp))
             # Skip Playwright context.route("**/*", ...) so Akamai/SPA apply & confirmation pages load cleanly.
             page = context.pages[0] if context.pages else context.new_page()
-
-            # Specialized handler for live Naukri applications
-            if "naukri.com" in target_url_or_path.lower():
-                return self._apply_naukri_live(
-                    page=page,
-                    context=context,
-                    target_url=target_url_or_path,
-                    job_title=job_title,
-                    company_name=company_name,
-                    tid=tid,
-                    snapshot_file=snapshot_file,
-                    confirmed_snapshot_file=confirmed_snapshot_file,
-                    auto_submit=auto_submit,
-                )
 
             # Specialized handler for live Indeed applications
             if "indeed.com" in target_url_or_path.lower():

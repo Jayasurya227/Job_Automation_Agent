@@ -347,6 +347,12 @@ class NaukriStatusTracker:
             }
 
         async with async_user_browser_lock(self.user_id):
+            from app.config import (
+                get_playwright_proxy_fallback_configs,
+                is_proxy_tunnel_error,
+                mark_sticky_proxy_failed,
+            )
+
             browser_mgr = BrowserSessionManager(
                 session_dir=self.session_dir,
                 headless=self.headless,
@@ -354,180 +360,213 @@ class NaukriStatusTracker:
             )
             new_notifications_count = 0
             updated_apps_count = 0
+            candidates = get_playwright_proxy_fallback_configs(user_id=self.user_id, allow_all_india=False)
+            proxy_attempts: List[Optional[Dict[str, str]]] = list(candidates)[:4] if candidates else [None]
+            total_attempts = len(proxy_attempts)
 
             try:
-                async with browser_mgr.get_context(headless=self.headless) as context:
-                    page = await context.new_page()
+                metrics: Dict[str, int] = {}
+                history_records: List[Dict[str, Any]] = []
+                feed_records: List[Dict[str, Any]] = []
+                last_nav_err: Optional[Exception] = None
 
-                    # 1. Navigate to Naukri Application History page and wait for React data hydration
-                    target_url = "https://www.naukri.com/myapply/historypage?src=gnbOpportunities"
-                    print(f"[NAUKRI_TRACKER] User {self.user_id}: Navigating to {target_url}", flush=True)
-                    logger.info(f"User {self.user_id}: Navigating to {target_url}")
+                for attempt_idx, proxy_cfg in enumerate(proxy_attempts):
+                    retry_needed = False
+                    async with browser_mgr.get_context(headless=self.headless, proxy_cfg=proxy_cfg) as context:
+                        page = await context.new_page()
 
-                    try:
-                        await page.goto(target_url, wait_until="domcontentloaded", timeout=35000)
-                        for _ in range(24):
-                            body_preview = await page.evaluate("() => (document.body && document.body.innerText ? document.body.innerText : '')")
-                            if "total" in body_preview.lower() and "applies" in body_preview.lower():
-                                break
-                            if "nlogin" in page.url.lower():
-                                break
-                            await asyncio.sleep(0.5)
-                        await asyncio.sleep(1.0)
-                    except Exception as e:
-                        logger.warning(f"Initial page navigation timed out, continuing: {e}")
+                        # 1. Navigate to Naukri Application History page and wait for React data hydration
+                        target_url = "https://www.naukri.com/myapply/historypage?src=gnbOpportunities"
+                        print(f"[NAUKRI_TRACKER] User {self.user_id}: Navigating to {target_url}", flush=True)
+                        logger.info(f"User {self.user_id}: Navigating to {target_url}")
 
-                    # 2. Check if redirected to login (session expired)
-                    current_url = page.url.lower()
-                    if "nlogin" in current_url or "login" in current_url:
-                        return {
-                            "status": "session_expired",
-                            "message": "Naukri session has expired. Please re-authenticate via Mobile OTP in Settings.",
-                            "total_applies": 0,
-                            "application_updates": 0,
-                            "recruiter_actions": 0,
-                            "new_notifications": 0,
-                        }
-
-                    # 3. Parse History Page
-                    metrics, history_records = await self.parse_history_page(page)
-
-                    # 4. Parse Notifications Feed (try current page first, fall back to mnjuser/homepage global navbar bell if empty)
-                    feed_records = await self.parse_notifications_feed(page)
-                    if not feed_records:
                         try:
-                            await page.goto("https://www.naukri.com/mnjuser/homepage", wait_until="domcontentloaded", timeout=35000)
-                            await asyncio.sleep(3.0)
-                            feed_records = await self.parse_notifications_feed(page)
-                        except Exception as home_err:
-                            logger.debug(f"Homepage bell fallback notice for User {self.user_id}: {home_err}")
-
-                    all_scraped = history_records + feed_records
-                    print(
-                        f"[NAUKRI_TRACKER] User {self.user_id}: Parsed metrics={metrics}, history={len(history_records)}, feed={len(feed_records)}",
-                        flush=True,
-                    )
-                    logger.info(f"User {self.user_id}: Found {len(all_scraped)} status & notification records.")
-
-                    # 5. Idempotent Upsert & Local Application Matching
-                    # Fetch all user applications to link job_id and update status
-                    user_apps = db.query(Application).join(Job).filter(Application.user_id == self.user_id).all()
-                    app_by_company: Dict[str, List[Application]] = defaultdict(list)
-                    for app in user_apps:
-                        norm_co = normalize_string(app.job.company_name if app.job else "")
-                        if norm_co and len(norm_co) >= 2:
-                            app_by_company[norm_co].append(app)
-
-                    # Pre-load existing dedupe keys to eliminate duplicate DB queries and prevent UNIQUE constraint collision
-                    existing_keys = set(
-                        k[0] for k in db.query(NaukriNotification.dedupe_key)
-                        .filter(NaukriNotification.user_id == self.user_id)
-                        .all()
-                    )
-                    seen_in_batch = set()
-
-                    batch_base_time = utc_now()
-                    for idx, rec in enumerate(all_scraped):
-                        company = rec.get("company_name", "")
-                        title = rec.get("job_title", "")
-                        notif_type = rec.get("notification_type", "RESUME_VIEWED")
-                        act_time = rec.get("activity_time", "")
-                        msg = rec.get("message_text", "")
-
-                        # Compute deterministic dedupe key including message snippet for distinction
-                        dedupe_raw = f"{company.strip().lower()}:{title.strip().lower()}:{notif_type}:{act_time.strip().lower()}:{msg.strip().lower()[:50]}"
-                        dedupe_key = hashlib.md5(dedupe_raw.encode("utf-8")).hexdigest()
-
-                        # Match with user application
-                        candidate_apps: List[Application] = []
-                        norm_scraped_co = normalize_string(company)
-                        if norm_scraped_co and len(norm_scraped_co) >= 2:
-                            if norm_scraped_co in app_by_company:
-                                candidate_apps = app_by_company[norm_scraped_co]
+                            await page.goto(target_url, wait_until="domcontentloaded", timeout=35000)
+                            for _ in range(24):
+                                body_preview = await page.evaluate("() => (document.body && document.body.innerText ? document.body.innerText : '')")
+                                if "total" in body_preview.lower() and "applies" in body_preview.lower():
+                                    break
+                                if "nlogin" in page.url.lower():
+                                    break
+                                await asyncio.sleep(0.5)
+                            await asyncio.sleep(1.0)
+                        except Exception as e:
+                            last_nav_err = e
+                            if (is_proxy_tunnel_error(e) or "timeout" in str(e).lower()) and attempt_idx < total_attempts - 1:
+                                if attempt_idx == 0 and proxy_cfg:
+                                    mark_sticky_proxy_failed(self.user_id)
+                                logger.warning(
+                                    f"User {self.user_id}: Naukri tracker proxy attempt {attempt_idx + 1}/{total_attempts} failed ({e}); retrying via backup South IP..."
+                                )
+                                retry_needed = True
                             else:
-                                # Fuzzy partial substring match (require minimum 3 characters to avoid empty or single-char false matches)
-                                if len(norm_scraped_co) >= 3:
-                                    for k, v_list in app_by_company.items():
-                                        if len(k) >= 3 and (k in norm_scraped_co or norm_scraped_co in k):
-                                            candidate_apps = v_list
-                                            break
+                                logger.warning(f"Initial page navigation timed out, continuing: {e}")
 
-                        matched_app = None
-                        if candidate_apps:
-                            norm_scraped_title = normalize_string(title)
-                            if norm_scraped_title and len(norm_scraped_title) >= 3:
-                                for a in candidate_apps:
-                                    app_title = normalize_string(a.job.job_title if a.job else "")
-                                    if app_title and (norm_scraped_title in app_title or app_title in norm_scraped_title):
-                                        matched_app = a
-                                        break
-                            if not matched_app:
-                                matched_app = candidate_apps[-1]
+                        if retry_needed:
+                            continue
 
-                        job_id = matched_app.job_id if matched_app else None
-
-                        # If matched application, update portal status with normalized notif_type token
-                        if matched_app:
-                            matched_app.portal_status = notif_type or rec.get("status_text", "")
-                            matched_app.portal_updated_at = utc_now()
-                            # If shortlisted, elevate status to Interview if currently Applied
-                            if notif_type == "SHORTLISTED" and matched_app.status == "Applied":
-                                matched_app.status = "Interview"
-                                updated_apps_count += 1
-                            elif notif_type == "NOT_SHORTLISTED" and matched_app.status == "Applied":
-                                matched_app.status = "Rejected"
-                                updated_apps_count += 1
-
-                        if dedupe_key not in existing_keys and dedupe_key not in seen_in_batch:
-                            seen_in_batch.add(dedupe_key)
-                            new_notif = NaukriNotification(
-                                user_id=self.user_id,
-                                job_id=job_id,
-                                notification_type=notif_type,
-                                company_name=company,
-                                job_title=title,
-                                message_text=msg,
-                                activity_time=act_time,
-                                external_url=rec.get("external_url", ""),
-                                is_read=False,
-                                dedupe_key=dedupe_key,
-                                created_at=batch_base_time - timedelta(milliseconds=idx),
-                            )
-                            db.add(new_notif)
-                            new_notifications_count += 1
-
-                    db.commit()
-
-                    # Recalculate accurate metrics based on database state for this user
-                    db_metrics = get_user_naukri_stats(self.user_id, db)
-
-                    # Emit SSE event for real-time frontend notification
-                    try:
-                        emit_event(
-                            f"naukri:{self.user_id}",
-                            "status_synced",
-                            {
-                                "user_id": self.user_id,
-                                "total_applies": db_metrics["total_applies"],
-                                "application_updates": db_metrics["application_updates"],
-                                "recruiter_actions": db_metrics["recruiter_actions"],
-                                "new_notifications": new_notifications_count,
-                                "updated_applications": updated_apps_count,
+                        # 2. Check if redirected to login (session expired)
+                        current_url = page.url.lower()
+                        if "nlogin" in current_url or "login" in current_url:
+                            return {
+                                "status": "session_expired",
+                                "message": "Naukri session has expired. Please re-authenticate via Mobile OTP in Settings.",
+                                "total_applies": 0,
+                                "application_updates": 0,
+                                "recruiter_actions": 0,
+                                "new_notifications": 0,
                             }
-                        )
-                    except Exception as sse_err:
-                        logger.debug(f"SSE emit note: {sse_err}")
 
-                    return {
-                        "status": "success",
-                        "message": "Naukri application status synced successfully.",
-                        "total_applies": db_metrics["total_applies"],
-                        "application_updates": db_metrics["application_updates"],
-                        "recruiter_actions": db_metrics["recruiter_actions"],
-                        "new_notifications": new_notifications_count,
-                        "updated_applications": updated_apps_count,
-                        "synced_at": datetime.now(timezone.utc).isoformat()
-                    }
+                        # 3. Parse History Page
+                        metrics, history_records = await self.parse_history_page(page)
+
+                        # 4. Parse Notifications Feed (try current page first, fall back to mnjuser/homepage global navbar bell if empty)
+                        feed_records = await self.parse_notifications_feed(page)
+                        if not feed_records:
+                            try:
+                                await page.goto("https://www.naukri.com/mnjuser/homepage", wait_until="domcontentloaded", timeout=35000)
+                                await asyncio.sleep(3.0)
+                                feed_records = await self.parse_notifications_feed(page)
+                            except Exception as home_err:
+                                logger.debug(f"Homepage bell fallback notice for User {self.user_id}: {home_err}")
+                                if not metrics and not history_records and is_proxy_tunnel_error(home_err) and attempt_idx < total_attempts - 1:
+                                    if attempt_idx == 0 and proxy_cfg:
+                                        mark_sticky_proxy_failed(self.user_id)
+                                    last_nav_err = home_err
+                                    retry_needed = True
+
+                        if not retry_needed:
+                            break
+
+                if retry_needed and last_nav_err is not None:
+                    raise last_nav_err
+
+                all_scraped = history_records + feed_records
+                print(
+                    f"[NAUKRI_TRACKER] User {self.user_id}: Parsed metrics={metrics}, history={len(history_records)}, feed={len(feed_records)}",
+                    flush=True,
+                )
+                logger.info(f"User {self.user_id}: Found {len(all_scraped)} status & notification records.")
+
+                # 5. Idempotent Upsert & Local Application Matching
+                # Fetch all user applications to link job_id and update status
+                user_apps = db.query(Application).join(Job).filter(Application.user_id == self.user_id).all()
+                app_by_company: Dict[str, List[Application]] = defaultdict(list)
+                for app in user_apps:
+                    norm_co = normalize_string(app.job.company_name if app.job else "")
+                    if norm_co and len(norm_co) >= 2:
+                        app_by_company[norm_co].append(app)
+
+                # Pre-load existing dedupe keys to eliminate duplicate DB queries and prevent UNIQUE constraint collision
+                existing_keys = set(
+                    k[0] for k in db.query(NaukriNotification.dedupe_key)
+                    .filter(NaukriNotification.user_id == self.user_id)
+                    .all()
+                )
+                seen_in_batch = set()
+
+                batch_base_time = utc_now()
+                for idx, rec in enumerate(all_scraped):
+                    company = rec.get("company_name", "")
+                    title = rec.get("job_title", "")
+                    notif_type = rec.get("notification_type", "RESUME_VIEWED")
+                    act_time = rec.get("activity_time", "")
+                    msg = rec.get("message_text", "")
+
+                    # Compute deterministic dedupe key including message snippet for distinction
+                    dedupe_raw = f"{company.strip().lower()}:{title.strip().lower()}:{notif_type}:{act_time.strip().lower()}:{msg.strip().lower()[:50]}"
+                    dedupe_key = hashlib.md5(dedupe_raw.encode("utf-8")).hexdigest()
+
+                    # Match with user application
+                    candidate_apps: List[Application] = []
+                    norm_scraped_co = normalize_string(company)
+                    if norm_scraped_co and len(norm_scraped_co) >= 2:
+                        if norm_scraped_co in app_by_company:
+                            candidate_apps = app_by_company[norm_scraped_co]
+                        else:
+                            # Fuzzy partial substring match (require minimum 3 characters to avoid empty or single-char false matches)
+                            if len(norm_scraped_co) >= 3:
+                                for k, v_list in app_by_company.items():
+                                    if len(k) >= 3 and (k in norm_scraped_co or norm_scraped_co in k):
+                                        candidate_apps = v_list
+                                        break
+
+                    matched_app = None
+                    if candidate_apps:
+                        norm_scraped_title = normalize_string(title)
+                        if norm_scraped_title and len(norm_scraped_title) >= 3:
+                            for a in candidate_apps:
+                                app_title = normalize_string(a.job.job_title if a.job else "")
+                                if app_title and (norm_scraped_title in app_title or app_title in norm_scraped_title):
+                                    matched_app = a
+                                    break
+                        if not matched_app:
+                            matched_app = candidate_apps[-1]
+
+                    job_id = matched_app.job_id if matched_app else None
+
+                    # If matched application, update portal status with normalized notif_type token
+                    if matched_app:
+                        matched_app.portal_status = notif_type or rec.get("status_text", "")
+                        matched_app.portal_updated_at = utc_now()
+                        # If shortlisted, elevate status to Interview if currently Applied
+                        if notif_type == "SHORTLISTED" and matched_app.status == "Applied":
+                            matched_app.status = "Interview"
+                            updated_apps_count += 1
+                        elif notif_type == "NOT_SHORTLISTED" and matched_app.status == "Applied":
+                            matched_app.status = "Rejected"
+                            updated_apps_count += 1
+
+                    if dedupe_key not in existing_keys and dedupe_key not in seen_in_batch:
+                        seen_in_batch.add(dedupe_key)
+                        new_notif = NaukriNotification(
+                            user_id=self.user_id,
+                            job_id=job_id,
+                            notification_type=notif_type,
+                            company_name=company,
+                            job_title=title,
+                            message_text=msg,
+                            activity_time=act_time,
+                            external_url=rec.get("external_url", ""),
+                            is_read=False,
+                            dedupe_key=dedupe_key,
+                            created_at=batch_base_time - timedelta(milliseconds=idx),
+                        )
+                        db.add(new_notif)
+                        new_notifications_count += 1
+
+                db.commit()
+
+                # Recalculate accurate metrics based on database state for this user
+                db_metrics = get_user_naukri_stats(self.user_id, db)
+
+                # Emit SSE event for real-time frontend notification
+                try:
+                    emit_event(
+                        f"naukri:{self.user_id}",
+                        "status_synced",
+                        {
+                            "user_id": self.user_id,
+                            "total_applies": db_metrics["total_applies"],
+                            "application_updates": db_metrics["application_updates"],
+                            "recruiter_actions": db_metrics["recruiter_actions"],
+                            "new_notifications": new_notifications_count,
+                            "updated_applications": updated_apps_count,
+                        }
+                    )
+                except Exception as sse_err:
+                    logger.debug(f"SSE emit note: {sse_err}")
+
+                return {
+                    "status": "success",
+                    "message": "Naukri application status synced successfully.",
+                    "total_applies": db_metrics["total_applies"],
+                    "application_updates": db_metrics["application_updates"],
+                    "recruiter_actions": db_metrics["recruiter_actions"],
+                    "new_notifications": new_notifications_count,
+                    "updated_applications": updated_apps_count,
+                    "synced_at": datetime.now(timezone.utc).isoformat()
+                }
 
             except Exception as e:
                 db.rollback()

@@ -8,7 +8,7 @@ import asyncio
 import random
 import logging
 from pathlib import Path
-from typing import Optional, AsyncGenerator, Any, cast
+from typing import Optional, AsyncGenerator, Any, Dict, List, cast
 from contextlib import asynccontextmanager
 from playwright.async_api import async_playwright, BrowserContext, Page
 
@@ -123,7 +123,11 @@ class BrowserSessionManager:
         return args
 
     @asynccontextmanager
-    async def get_context(self, headless: Optional[bool] = None) -> AsyncGenerator[BrowserContext, None]:
+    async def get_context(
+        self,
+        headless: Optional[bool] = None,
+        proxy_cfg: Optional[Dict[str, str]] = None,
+    ) -> AsyncGenerator[BrowserContext, None]:
         """
         Async context manager providing a persistent Playwright browser context.
         Saves all cookies, local storage, and session tokens across runs.
@@ -132,8 +136,9 @@ class BrowserSessionManager:
 
         async with async_playwright() as playwright:
             context = None
-            from app.config import get_playwright_proxy_config
-            proxy_cfg = get_playwright_proxy_config(user_id=self.user_id)
+            if proxy_cfg is None:
+                from app.config import get_playwright_proxy_config
+                proxy_cfg = get_playwright_proxy_config(user_id=self.user_id)
 
             # Prioritize genuine Google Chrome / Edge to bypass Akamai EdgeSuite bot detection
             for ch in ["chrome", "msedge", None]:

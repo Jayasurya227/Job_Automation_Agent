@@ -4,8 +4,9 @@ Purpose: Central configuration, secrets management, and AI client initialization
 Standards: Rule 2 (Hardcore Security - Single Secret Boundary), Rule 3 (Low Code & High Accuracy).
 """
 import os
+import threading
 from pathlib import Path
-from typing import List, Optional, Dict
+from typing import Any, List, Optional, Dict, Tuple
 from dotenv import load_dotenv
 import anthropic
 
@@ -130,6 +131,51 @@ def _get_ist_date_compact() -> str:
     return datetime.now(timezone(timedelta(hours=5, minutes=30))).strftime("%Y%m%d")
 
 
+_proxy_salt_lock = threading.Lock()
+_user_proxy_salts: Dict[Tuple[int, str], int] = {}
+
+_PROXY_TUNNEL_ERROR_MARKERS: Tuple[str, ...] = (
+    "err_tunnel_connection_failed",
+    "err_proxy_connection_failed",
+    "err_socks_connection_failed",
+    "err_proxy_auth_unsupported",
+    "err_connection_reset",
+    "err_connection_closed",
+    "err_timed_out",
+    "proxyerror",
+    "429",
+    "max retries exceeded",
+    "tunnel connection failed",
+)
+
+
+def is_proxy_tunnel_error(err: Any) -> bool:
+    """Returns True when an exception or status text indicates a proxy tunnel/node failure."""
+    msg = str(err or "").lower()
+    if not msg:
+        return False
+    return any(marker in msg for marker in _PROXY_TUNNEL_ERROR_MARKERS)
+
+
+def get_user_proxy_session_tag(user_id: int, date_str: Optional[str] = None) -> str:
+    """Returns the active daily sticky proxy session tag for user_id, rotating on failure."""
+    uid = max(1, int(user_id))
+    session_date = date_str or _get_ist_date_compact()
+    with _proxy_salt_lock:
+        salt = _user_proxy_salts.get((uid, session_date), 0)
+    return f"u{uid}_{session_date}" if salt == 0 else f"u{uid}_{session_date}_r{salt}"
+
+
+def mark_sticky_proxy_failed(user_id: Optional[int], date_str: Optional[str] = None) -> str:
+    """Rotates the user's active sticky proxy tag after a tunnel failure so subsequent calls use a fresh node."""
+    uid = max(1, int(user_id)) if user_id is not None else 1
+    session_date = date_str or _get_ist_date_compact()
+    with _proxy_salt_lock:
+        next_salt = _user_proxy_salts.get((uid, session_date), 0) + 1
+        _user_proxy_salts[(uid, session_date)] = next_salt
+    return f"u{uid}_{session_date}_r{next_salt}"
+
+
 def format_provider_proxy_credentials(
     username: Optional[str],
     password: Optional[str],
@@ -138,10 +184,12 @@ def format_provider_proxy_credentials(
     provider: Optional[str] = None,
     city_targeting: Optional[bool] = None,
     date_str: Optional[str] = None,
+    sticky: bool = True,
 ) -> tuple[Optional[str], Optional[str]]:
     """
-    Appends per-user Indian sticky-session parameters according to the active
+    Appends per-user Indian residential proxy parameters according to the active
     residential proxy provider ('iproyal', 'dataimpulse', or 'generic').
+    When sticky=False, omits session pinning so a fresh rotating exit IP is selected.
     """
     clean_user = username.strip() if username and username.strip() else None
     clean_pass = password.strip() if password and password.strip() else None
@@ -151,8 +199,7 @@ def format_provider_proxy_credentials(
     active_provider = (provider if provider is not None else RESIDENTIAL_PROXY_PROVIDER).strip().lower()
     use_city = RESIDENTIAL_PROXY_CITY_TARGETING if city_targeting is None else bool(city_targeting)
     uid = max(1, int(user_id))
-    session_date = date_str or _get_ist_date_compact()
-    session_tag = f"u{uid}_{session_date}"
+    session_tag = get_user_proxy_session_tag(uid, date_str=date_str)
 
     if active_provider == "iproyal" and clean_pass:
         parts = [clean_pass]
@@ -160,10 +207,11 @@ def format_provider_proxy_credentials(
             parts.append("country-in")
         if use_city and city and "_city-" not in clean_pass:
             parts.append(f"city-{city.strip().lower()}")
-        if "_session-" not in clean_pass:
-            parts.append(f"session-{session_tag}")
-        if "_lifetime-" not in clean_pass:
-            parts.append("lifetime-12h")
+        if sticky:
+            if "_session-" not in clean_pass:
+                parts.append(f"session-{session_tag}")
+            if "_lifetime-" not in clean_pass:
+                parts.append("lifetime-12h")
         return clean_user, "_".join(parts)
 
     if active_provider == "dataimpulse" and clean_user:
@@ -173,27 +221,58 @@ def format_provider_proxy_credentials(
         params = ["cr.in"]
         if use_city and city:
             params.append(f"city.{city.strip().lower()}")
-        params.append(f"sessid.{session_tag}")
+        if sticky:
+            params.append(f"sessid.{session_tag}")
         return f"{clean_user}__{';'.join(params)}", clean_pass
 
     return clean_user, clean_pass
 
 
+def _build_playwright_proxy_dict(
+    server_clean: str,
+    user_id: Optional[int] = None,
+    city: Optional[str] = None,
+    sticky: bool = True,
+    city_targeting: Optional[bool] = None,
+) -> Dict[str, str]:
+    proxy_dict: Dict[str, str] = {"server": server_clean}
+    fmt_user, fmt_pass = format_provider_proxy_credentials(
+        username=RESIDENTIAL_PROXY_USERNAME,
+        password=RESIDENTIAL_PROXY_PASSWORD,
+        user_id=user_id,
+        city=city,
+        city_targeting=city_targeting,
+        sticky=sticky,
+    )
+    if fmt_user:
+        proxy_dict["username"] = fmt_user
+    if fmt_pass:
+        proxy_dict["password"] = fmt_pass
+    return proxy_dict
+
+
+def _normalize_proxy_server(raw_server: Optional[str]) -> Optional[str]:
+    if not raw_server or not raw_server.strip():
+        return None
+    server_clean = raw_server.strip()
+    if not server_clean.startswith(("http://", "https://", "socks5://")):
+        server_clean = f"http://{server_clean}"
+    return server_clean
+
+
 def get_playwright_proxy_config(
     user_id: Optional[int] = None,
     city: Optional[str] = None,
+    sticky: bool = True,
 ) -> Optional[Dict[str, str]]:
     """
     Returns a Playwright-compatible proxy configuration dict if configured, else None.
     When user_id is provided with a supported provider ('iproyal' or 'dataimpulse'),
     automatically pins the user to their stable Indian metro sticky session.
     """
-    if not RESIDENTIAL_PROXY_SERVER or not RESIDENTIAL_PROXY_SERVER.strip():
+    server_clean = _normalize_proxy_server(RESIDENTIAL_PROXY_SERVER)
+    if not server_clean:
         return None
-    server_clean = RESIDENTIAL_PROXY_SERVER.strip()
-    if not server_clean.startswith("http://") and not server_clean.startswith("https://") and not server_clean.startswith("socks5://"):
-        server_clean = f"http://{server_clean}"
-    proxy_dict = {"server": server_clean}
 
     target_city = city
     if user_id is not None and not target_city and RESIDENTIAL_PROXY_CITY_TARGETING and RESIDENTIAL_PROXY_PROVIDER in ("iproyal", "dataimpulse"):
@@ -203,29 +282,80 @@ def get_playwright_proxy_config(
         except Exception:
             target_city = None
 
-    fmt_user, fmt_pass = format_provider_proxy_credentials(
-        username=RESIDENTIAL_PROXY_USERNAME,
-        password=RESIDENTIAL_PROXY_PASSWORD,
+    return _build_playwright_proxy_dict(
+        server_clean=server_clean,
         user_id=user_id,
         city=target_city,
+        sticky=sticky,
     )
-    if fmt_user:
-        proxy_dict["username"] = fmt_user
-    if fmt_pass:
-        proxy_dict["password"] = fmt_pass
-    return proxy_dict
 
 
-def get_proxy_url(
+def get_playwright_proxy_fallback_configs(
     user_id: Optional[int] = None,
     city: Optional[str] = None,
-) -> Optional[str]:
+    allow_all_india: bool = False,
+) -> List[Dict[str, str]]:
     """
-    Returns an authenticated proxy URL string (e.g. http://user:pass@host:port)
-    derived from RESIDENTIAL_PROXY_* settings for JobSpy and HTTP clients, or None.
+    Returns an ordered list of Playwright-compatible proxy configs for resilient retry:
+      1. Primary sticky South Indian metro session
+      2. Fresh rotating IP in the same primary city
+      3. Fresh rotating IPs in the remaining South main cities (Hyderabad, Bangalore, Chennai)
+      4. (Optional, only when allow_all_india=True for cookie-free public search) All-India rotating IP
     """
-    cfg = get_playwright_proxy_config(user_id=user_id, city=city)
-    if not cfg:
+    server_clean = _normalize_proxy_server(RESIDENTIAL_PROXY_SERVER)
+    if not server_clean:
+        return []
+
+    if user_id is None or RESIDENTIAL_PROXY_PROVIDER not in ("iproyal", "dataimpulse"):
+        single = _build_playwright_proxy_dict(server_clean=server_clean, user_id=user_id, city=city, sticky=True)
+        return [single]
+
+    primary_city = city
+    if not primary_city and RESIDENTIAL_PROXY_CITY_TARGETING:
+        try:
+            from app.core.proxy_geo import resolve_user_proxy_city
+            primary_city = resolve_user_proxy_city(user_id)
+        except Exception:
+            primary_city = None
+
+    try:
+        from app.core.proxy_geo import get_south_fallback_cities
+        south_cities = get_south_fallback_cities(primary_city)
+    except Exception:
+        south_cities = ["hyderabad", "bangalore", "chennai"]
+
+    candidates: List[Dict[str, str]] = []
+    seen_keys = set()
+
+    def _add(cfg_city: Optional[str], is_sticky: bool, use_city_flag: Optional[bool] = None) -> None:
+        cfg = _build_playwright_proxy_dict(
+            server_clean=server_clean,
+            user_id=user_id,
+            city=cfg_city,
+            sticky=is_sticky,
+            city_targeting=use_city_flag,
+        )
+        dedupe = (cfg.get("server"), cfg.get("username"), cfg.get("password"))
+        if dedupe not in seen_keys:
+            seen_keys.add(dedupe)
+            candidates.append(cfg)
+
+    _add(primary_city, is_sticky=True)
+    if RESIDENTIAL_PROXY_CITY_TARGETING:
+        for south_city in south_cities:
+            _add(south_city, is_sticky=False, use_city_flag=True)
+    else:
+        _add(None, is_sticky=False, use_city_flag=False)
+
+    if allow_all_india:
+        _add(None, is_sticky=False, use_city_flag=False)
+
+    return candidates
+
+
+def proxy_dict_to_url(cfg: Optional[Dict[str, str]]) -> Optional[str]:
+    """Converts a Playwright proxy dict into an authenticated proxy URL string."""
+    if not cfg or not cfg.get("server"):
         return None
     from urllib.parse import quote, urlsplit, urlunsplit
 
@@ -241,3 +371,28 @@ def get_proxy_url(
         netloc = host_port
     scheme = parts.scheme or "http"
     return urlunsplit((scheme, netloc, "", "", ""))
+
+
+def get_proxy_url(
+    user_id: Optional[int] = None,
+    city: Optional[str] = None,
+) -> Optional[str]:
+    """
+    Returns an authenticated proxy URL string (e.g. http://user:pass@host:port)
+    derived from RESIDENTIAL_PROXY_* settings for JobSpy and HTTP clients, or None.
+    """
+    return proxy_dict_to_url(get_playwright_proxy_config(user_id=user_id, city=city))
+
+
+def get_proxy_fallback_urls(
+    user_id: Optional[int] = None,
+    city: Optional[str] = None,
+    allow_all_india: bool = False,
+) -> List[str]:
+    """Returns ordered authenticated proxy URL strings for resilient fallback retries."""
+    urls: List[str] = []
+    for cfg in get_playwright_proxy_fallback_configs(user_id=user_id, city=city, allow_all_india=allow_all_india):
+        u = proxy_dict_to_url(cfg)
+        if u:
+            urls.append(u)
+    return urls

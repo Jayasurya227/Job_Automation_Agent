@@ -10,9 +10,11 @@ import re
 import sys
 import time
 import json
+import shutil
 import random
 import logging
 import asyncio
+import tempfile
 import threading
 import urllib.parse
 from pathlib import Path
@@ -600,6 +602,61 @@ def check_naukri_end_of_pages(page, raw_cards_count: int) -> Tuple[bool, str]:
     return False, "More pages potentially available."
 
 
+def _build_scraper_proxy_attempts(user_id: Optional[int]) -> List[Tuple[Optional[Dict[str, str]], bool]]:
+    """
+    Builds ordered (proxy_cfg, is_cookie_free) pairs for Naukri discovery:
+      1..4: South Main Cities with user's persistent session directory
+      Last: All-India rotating (__cr.in) using a clean cookie-free temp dir (never exposes user cookies)
+    """
+    from app.config import get_playwright_proxy_fallback_configs
+
+    south_cfgs = get_playwright_proxy_fallback_configs(user_id=user_id, allow_all_india=False)
+    hybrid_cfgs = get_playwright_proxy_fallback_configs(user_id=user_id, allow_all_india=True)
+    if not hybrid_cfgs:
+        return [(None, False)]
+
+    south_keys = {(c.get("server"), c.get("username"), c.get("password")) for c in south_cfgs}
+    attempts: List[Tuple[Optional[Dict[str, str]], bool]] = [(c, False) for c in south_cfgs[:4]]
+    for c in hybrid_cfgs:
+        key = (c.get("server"), c.get("username"), c.get("password"))
+        if key not in south_keys:
+            attempts.append((c, True))
+    return attempts
+
+
+def _launch_sync_scraper_context(
+    p: Any,
+    user_data_dir: Path,
+    proxy_cfg: Optional[Dict[str, str]],
+    base_launch_kwargs: Dict[str, Any],
+    user_fp: Dict[str, Any],
+) -> Any:
+    """Launches a persistent or temp Chromium context with stealth args and optional proxy."""
+    from app.agent.stealth import build_stealth_js
+
+    kw_base = dict(base_launch_kwargs)
+    kw_base["user_data_dir"] = str(user_data_dir)
+    if proxy_cfg:
+        kw_base["proxy"] = proxy_cfg
+    else:
+        kw_base.pop("proxy", None)
+
+    context = None
+    for ch in ["chrome", "msedge", None]:
+        try:
+            kw = dict(kw_base)
+            if ch:
+                kw["channel"] = ch
+            context = p.chromium.launch_persistent_context(**kw)
+            break
+        except Exception as e:
+            logger.debug(f"Could not launch channel={ch}: {e}")
+    if context is None:
+        context = p.chromium.launch_persistent_context(**kw_base)
+    context.add_init_script(build_stealth_js(user_fp))
+    return context
+
+
 def _scrape_naukri_sync(
     search_term: str,
     location: str = "India",
@@ -678,12 +735,9 @@ def _scrape_naukri_sync(
         "ignore_https_errors": True,
     }
 
-    from app.config import get_playwright_proxy_config
-    proxy_cfg = get_playwright_proxy_config(user_id=target_uid)
-    if proxy_cfg:
-        launch_kwargs["proxy"] = proxy_cfg
-        logger.info(f"Scraper routing traffic via proxy: {proxy_cfg.get('server')}")
+    from app.config import is_proxy_tunnel_error, mark_sticky_proxy_failed
 
+    attempts = _build_scraper_proxy_attempts(target_uid)
     logger.info(f"Launching Naukri sync worker thread (channel='chrome', freshness={freshness_days}d, exp={experience_level}): {url}")
     raw_jobs: List[DiscoveredJob] = []
 
@@ -693,24 +747,9 @@ def _scrape_naukri_sync(
 
     p = None
     context = None
+    temp_pub_dirs: List[Path] = []
     try:
         p = sync_playwright().start()
-        # Attempt channel='chrome' or channel='msedge' to bypass Akamai bot firewall
-        for ch in ["chrome", "msedge", None]:
-            try:
-                kw = dict(launch_kwargs)
-                if ch:
-                    kw["channel"] = ch
-                context = p.chromium.launch_persistent_context(**kw)
-                break
-            except Exception as e:
-                logger.debug(f"Could not launch channel={ch}: {e}")
-        if context is None:
-            context = p.chromium.launch_persistent_context(**launch_kwargs)
-
-        context.add_init_script(build_stealth_js(user_fp))
-        page = context.pages[0] if context.pages else context.new_page()
-
         card_selectors = [
             ".srp-jobtuple-wrapper",
             "article.jobTuple",
@@ -720,163 +759,208 @@ def _scrape_naukri_sync(
 
         seen_job_urls = set()
         effective_roles = target_roles or [search_term]
+        page = None
+        total_attempts = len(attempts)
 
-        # Multi-Page Traversal Loop (Pages 1 to max_pages) with Live Real-time SSE Progress
-        for page_no in range(1, max_pages + 1):
-            page_url = build_naukri_search_url(
-                search_term=search_term,
-                location=location,
-                page_number=page_no,
-                combined_query=combined_query,
-                freshness_days=freshness_days,
-                experience_level=experience_level,
-            )
+        for attempt_idx, (proxy_cfg, is_cookie_free) in enumerate(attempts):
+            active_data_dir = session_dir
+            if is_cookie_free:
+                active_data_dir = Path(tempfile.mkdtemp(prefix="naukri_pub_"))
+                temp_pub_dirs.append(active_data_dir)
+                logger.info(
+                    f"Scraper fallback attempt {attempt_idx + 1}/{total_attempts}: using All-India rotating proxy "
+                    "with cookie-free clean public browser session."
+                )
+            elif proxy_cfg:
+                logger.info(
+                    f"Scraper routing traffic via proxy (attempt {attempt_idx + 1}/{total_attempts}): {proxy_cfg.get('server')}"
+                )
 
-            logger.info(f"Navigating to Naukri Page {page_no}/{max_pages}: {page_url}")
-            emit_scraper_progress({
-                "stage": "page_scanning",
-                "page": page_no,
-                "total_pages": max_pages,
-                "message": f"🔍 Scanning Page {page_no}/{max_pages} on Naukri for '{search_term}'..."
-            }, target_uid=target_uid)
+            context = _launch_sync_scraper_context(p, active_data_dir, proxy_cfg, launch_kwargs, user_fp)
+            page = context.pages[0] if context.pages else context.new_page()
 
-            try:
-                page.goto(page_url, wait_until="domcontentloaded", timeout=30000)
-            except Exception as goto_err:
-                logger.warning(f"Could not reach Naukri page {page_no}: {goto_err}")
-                break
+            raw_jobs = []
+            seen_job_urls = set()
+            should_retry_proxy = False
 
-            # Wait explicitly for Naukri React hydration (cards or empty banner) before scrolling
-            hydration_selector = ", ".join(card_selectors + [".no-result", ".zero-results", ".no-tuple", ".empty-state"])
-            try:
-                page.wait_for_selector(hydration_selector, timeout=7000)
-            except Exception:
-                pass
+            # Multi-Page Traversal Loop (Pages 1 to max_pages) with Live Real-time SSE Progress
+            for page_no in range(1, max_pages + 1):
+                page_url = build_naukri_search_url(
+                    search_term=search_term,
+                    location=location,
+                    page_number=page_no,
+                    combined_query=combined_query,
+                    freshness_days=freshness_days,
+                    experience_level=experience_level,
+                )
 
-            # Human-like pause and lazy-load scroll
-            time.sleep(random.uniform(1.0, 1.8))
-            for _ in range(2):
-                page.mouse.wheel(0, 650)
-                time.sleep(random.uniform(0.5, 0.9))
+                logger.info(f"Navigating to Naukri Page {page_no}/{max_pages}: {page_url}")
+                emit_scraper_progress({
+                    "stage": "page_scanning",
+                    "page": page_no,
+                    "total_pages": max_pages,
+                    "message": f"🔍 Scanning Page {page_no}/{max_pages} on Naukri for '{search_term}'..."
+                }, target_uid=target_uid)
 
-            # Check bot challenge
-            challenge = check_bot_challenge(page)
-            if challenge:
-                logger.warning(f"Naukri bot challenge detected on search listing page {page_no}: {challenge}")
-
-            card_selector = None
-            for sel in card_selectors:
-                elements = page.query_selector_all(sel)
-                if elements and len(elements) > 0:
-                    card_selector = sel
+                try:
+                    page.goto(page_url, wait_until="domcontentloaded", timeout=30000)
+                except Exception as goto_err:
+                    logger.warning(f"Could not reach Naukri page {page_no}: {goto_err}")
+                    if (
+                        page_no == 1
+                        and (is_proxy_tunnel_error(goto_err) or "timeout" in str(goto_err).lower())
+                        and attempt_idx < total_attempts - 1
+                    ):
+                        if attempt_idx == 0 and proxy_cfg:
+                            mark_sticky_proxy_failed(target_uid)
+                        should_retry_proxy = True
                     break
 
-            if not card_selector:
-                logger.info(f"No Naukri card selector matched on page {page_no}. Reached terminal page or empty layout.")
-                break
-
-            cards = page.query_selector_all(card_selector)
-            logger.info(f"Page {page_no}/{max_pages}: Found {len(cards)} raw cards on Naukri.")
-
-            # Check terminal end of pages boundary
-            is_end, end_reason = check_naukri_end_of_pages(page, len(cards))
-
-            page_cards_added = 0
-            for card in cards:
+                # Wait explicitly for Naukri React hydration (cards or empty banner) before scrolling
+                hydration_selector = ", ".join(card_selectors + [".no-result", ".zero-results", ".no-tuple", ".empty-state"])
                 try:
-                    title_elem = card.query_selector("a.title") or card.query_selector(".title")
-                    title = title_elem.inner_text().strip() if title_elem else ""
-                    job_url = title_elem.get_attribute("href") if title_elem else ""
+                    page.wait_for_selector(hydration_selector, timeout=7000)
+                except Exception:
+                    pass
 
-                    if not title or not job_url:
-                        continue
+                # Human-like pause and lazy-load scroll
+                time.sleep(random.uniform(1.0, 1.8))
+                for _ in range(2):
+                    page.mouse.wheel(0, 650)
+                    time.sleep(random.uniform(0.5, 0.9))
 
-                    if not job_url.startswith("http"):
-                        job_url = "https://www.naukri.com" + job_url
+                # Check bot challenge on page 1 -> rotate proxy before giving up
+                challenge = check_bot_challenge(page)
+                if challenge:
+                    logger.warning(f"Naukri bot challenge detected on search listing page {page_no}: {challenge}")
+                    if page_no == 1 and attempt_idx < total_attempts - 1:
+                        if attempt_idx == 0 and proxy_cfg:
+                            mark_sticky_proxy_failed(target_uid)
+                        should_retry_proxy = True
+                        break
 
-                    # Avoid duplicate URLs within the same search session
-                    if job_url in seen_job_urls:
-                        continue
+                card_selector = None
+                for sel in card_selectors:
+                    elements = page.query_selector_all(sel)
+                    if elements and len(elements) > 0:
+                        card_selector = sel
+                        break
 
-                    # Strict Title-Related Relevance Filter (Step 1)
-                    if not is_title_relevant(title, effective_roles):
-                        continue
+                if not card_selector:
+                    logger.info(f"No Naukri card selector matched on page {page_no}. Reached terminal page or empty layout.")
+                    break
 
-                    comp_elem = card.query_selector("a.comp-name") or card.query_selector(".subTitle") or card.query_selector("[class*='comp-name']")
-                    company = comp_elem.inner_text().strip() if comp_elem else ""
+                cards = page.query_selector_all(card_selector)
+                logger.info(f"Page {page_no}/{max_pages}: Found {len(cards)} raw cards on Naukri.")
 
-                    loc_elem = card.query_selector(".loc-wrap") or card.query_selector(".location") or card.query_selector("[class*='loc-wrap']")
-                    loc = loc_elem.inner_text().strip() if loc_elem else location
+                # Check terminal end of pages boundary
+                is_end, end_reason = check_naukri_end_of_pages(page, len(cards))
 
-                    desc_elem = card.query_selector(".job-desc") or card.query_selector(".job-description") or card.query_selector("[class*='job-desc']")
-                    desc = desc_elem.inner_text().strip() if desc_elem else ""
+                page_cards_added = 0
+                for card in cards:
+                    try:
+                        title_elem = card.query_selector("a.title") or card.query_selector(".title")
+                        title = title_elem.inner_text().strip() if title_elem else ""
+                        job_url = title_elem.get_attribute("href") if title_elem else ""
 
-                    sal_elem = card.query_selector(".sal-wrap") or card.query_selector(".salary") or card.query_selector("[class*='sal-wrap']")
-                    salary_str = sal_elem.inner_text().strip() if sal_elem else ""
-
-                    date_elem = (
-                        card.query_selector(".job-post-day") or
-                        card.query_selector("span.date") or
-                        card.query_selector(".type") or
-                        card.query_selector(".tuple-sub-title")
-                    )
-                    date_posted = date_elem.inner_text().strip() if date_elem else "Past 24 Hours"
-                    if not is_date_within_freshness(date_posted, freshness_days):
-                        logger.debug(f"Skipping stale Naukri card '{title}' posted '{date_posted}' (limit={freshness_days}d)")
-                        continue
-
-                    exp_elem = (
-                        card.query_selector(".exp-wrap") or
-                        card.query_selector("span.expwdth") or
-                        card.query_selector(".experience")
-                    )
-                    card_exp = exp_elem.inner_text().strip() if exp_elem else ""
-
-                    if is_senior_title_for_entry_level(title, experience_level):
-                        logger.debug(f"Skipping senior Naukri title '{title}' for entry-level target ({experience_level})")
-                        continue
-
-                    if experience_level in ["0-1", "0"] and card_exp:
-                        senior_match = re.search(r"\b([3-9]|\d{2})\s*-\s*\d+\s*(?:Yrs|Years?)", card_exp, re.IGNORECASE)
-                        if senior_match:
-                            logger.debug(f"Skipping senior job card '{title}' requiring '{card_exp}'")
+                        if not title or not job_url:
                             continue
 
-                    seen_job_urls.add(job_url)
-                    raw_jobs.append(
-                        DiscoveredJob(
-                            title=title,
-                            company=company,
-                            location=loc,
-                            portal="naukri",
-                            job_url=job_url,
-                            description=desc,
-                            salary=salary_str,
-                            date_posted=date_posted,
+                        if not job_url.startswith("http"):
+                            job_url = "https://www.naukri.com" + job_url
+
+                        # Avoid duplicate URLs within the same search session
+                        if job_url in seen_job_urls:
+                            continue
+
+                        # Strict Title-Related Relevance Filter (Step 1)
+                        if not is_title_relevant(title, effective_roles):
+                            continue
+
+                        comp_elem = card.query_selector("a.comp-name") or card.query_selector(".subTitle") or card.query_selector("[class*='comp-name']")
+                        company = comp_elem.inner_text().strip() if comp_elem else ""
+
+                        loc_elem = card.query_selector(".loc-wrap") or card.query_selector(".location") or card.query_selector("[class*='loc-wrap']")
+                        loc = loc_elem.inner_text().strip() if loc_elem else location
+
+                        desc_elem = card.query_selector(".job-desc") or card.query_selector(".job-description") or card.query_selector("[class*='job-desc']")
+                        desc = desc_elem.inner_text().strip() if desc_elem else ""
+
+                        sal_elem = card.query_selector(".sal-wrap") or card.query_selector(".salary") or card.query_selector("[class*='sal-wrap']")
+                        salary_str = sal_elem.inner_text().strip() if sal_elem else ""
+
+                        date_elem = (
+                            card.query_selector(".job-post-day") or
+                            card.query_selector("span.date") or
+                            card.query_selector(".type") or
+                            card.query_selector(".tuple-sub-title")
                         )
-                    )
-                    page_cards_added += 1
-                except Exception as card_err:
-                    logger.debug(f"Error parsing single Naukri card: {card_err}")
-                    continue
+                        date_posted = date_elem.inner_text().strip() if date_elem else "Past 24 Hours"
+                        if not is_date_within_freshness(date_posted, freshness_days):
+                            logger.debug(f"Skipping stale Naukri card '{title}' posted '{date_posted}' (limit={freshness_days}d)")
+                            continue
 
-            # Emit live SSE progress event after completing current page
-            emit_scraper_progress({
-                "stage": "page_scanned",
-                "page": page_no,
-                "total_pages": max_pages,
-                "page_jobs_added": page_cards_added,
-                "total_collected": len(raw_jobs),
-                "message": f"🔍 Page {page_no}/{max_pages} scanned... ({len(raw_jobs)} relevant jobs found across pages)"
-            }, target_uid=target_uid)
+                        exp_elem = (
+                            card.query_selector(".exp-wrap") or
+                            card.query_selector("span.expwdth") or
+                            card.query_selector(".experience")
+                        )
+                        card_exp = exp_elem.inner_text().strip() if exp_elem else ""
 
-            if is_end:
-                logger.info(f"Stopping pagination at page {page_no}: {end_reason}")
-                break
+                        if is_senior_title_for_entry_level(title, experience_level):
+                            logger.debug(f"Skipping senior Naukri title '{title}' for entry-level target ({experience_level})")
+                            continue
 
-            # Natural human-like pause between page transitions (2.0s - 3.2s)
-            if page_no < max_pages:
-                time.sleep(random.uniform(2.0, 3.2))
+                        if experience_level in ["0-1", "0"] and card_exp:
+                            senior_match = re.search(r"\b([3-9]|\d{2})\s*-\s*\d+\s*(?:Yrs|Years?)", card_exp, re.IGNORECASE)
+                            if senior_match:
+                                logger.debug(f"Skipping senior job card '{title}' requiring '{card_exp}'")
+                                continue
+
+                        seen_job_urls.add(job_url)
+                        raw_jobs.append(
+                            DiscoveredJob(
+                                title=title,
+                                company=company,
+                                location=loc,
+                                portal="naukri",
+                                job_url=job_url,
+                                description=desc,
+                                salary=salary_str,
+                                date_posted=date_posted,
+                            )
+                        )
+                        page_cards_added += 1
+                    except Exception as card_err:
+                        logger.debug(f"Error parsing single Naukri card: {card_err}")
+                        continue
+
+                # Emit live SSE progress event after completing current page
+                emit_scraper_progress({
+                    "stage": "page_scanned",
+                    "page": page_no,
+                    "total_pages": max_pages,
+                    "page_jobs_added": page_cards_added,
+                    "total_collected": len(raw_jobs),
+                    "message": f"🔍 Page {page_no}/{max_pages} scanned... ({len(raw_jobs)} relevant jobs found across pages)"
+                }, target_uid=target_uid)
+
+                if is_end:
+                    logger.info(f"Stopping pagination at page {page_no}: {end_reason}")
+                    break
+
+                # Natural human-like pause between page transitions (2.0s - 3.2s)
+                if page_no < max_pages:
+                    time.sleep(random.uniform(2.0, 3.2))
+
+            if should_retry_proxy:
+                try:
+                    context.close()
+                except Exception:
+                    pass
+                context = None
+                continue
+            break
 
         # Step 1: Filter out duplicates against SQLite so we only deep-fetch brand new jobs
         if deduplicate:
@@ -957,6 +1041,8 @@ def _scrape_naukri_sync(
             except Exception:
                 pass
         sanitize_session_preferences(session_dir)
+        for pub_dir in temp_pub_dirs:
+            shutil.rmtree(pub_dir, ignore_errors=True)
         try:
             user_lock.release()
         except Exception:
