@@ -497,6 +497,7 @@ export default function ProfileEditor({ isOpen, onClose, notify, onProfileUpdate
             <>
               {/* HERO: Resume Upload Box */}
               <div
+                className="resume-dropzone-box"
                 onDragEnter={handleDrag}
                 onDragOver={handleDrag}
                 onDragLeave={handleDrag}
@@ -509,9 +510,9 @@ export default function ProfileEditor({ isOpen, onClose, notify, onProfileUpdate
                   boxShadow: '0 2px 10px rgba(15, 23, 42, 0.03)',
                   textAlign: 'center',
                   transition: 'all 0.25s ease',
-                  cursor: isUploading ? 'wait' : 'pointer',
+                  cursor: isUploading ? 'wait' : 'default',
+                  WebkitTapHighlightColor: 'transparent',
                 }}
-                onClick={() => !isUploading && fileInputRef.current?.click()}
               >
                 <input
                   ref={fileInputRef}
@@ -520,6 +521,7 @@ export default function ProfileEditor({ isOpen, onClose, notify, onProfileUpdate
                   style={{ display: 'none' }}
                   onChange={(e) => {
                     if (e.target.files?.[0]) handleFileUpload(e.target.files[0]);
+                    e.target.value = '';
                   }}
                 />
 
@@ -553,29 +555,24 @@ export default function ProfileEditor({ isOpen, onClose, notify, onProfileUpdate
                       Upload Candidate Resume (PDF)
                     </div>
                     <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)', maxWidth: '520px', margin: '0 auto 14px' }}>
-                      Drag and drop your PDF resume here, or click to browse. The AI extracts skills and projects so you never have to re-type them manually.
+                      Drag and drop your PDF resume here, or tap Select PDF Resume below. The AI extracts skills and projects so you never have to re-type them manually.
                     </div>
 
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '10px', flexWrap: 'wrap' }}>
                       <button
                         type="button"
-                        className="btn btn-secondary btn-sm"
+                        className="btn btn-secondary btn-sm resume-action-btn"
                         style={{ padding: '7px 18px', fontSize: '0.82rem', display: 'inline-flex', alignItems: 'center', gap: '6px' }}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          fileInputRef.current?.click();
-                        }}
+                        onClick={() => !isUploading && fileInputRef.current?.click()}
+                        disabled={isUploading}
                       >
                         <FileText size={15} /> Select PDF Resume
                       </button>
                       <button
                         type="button"
-                        className="btn btn-secondary btn-sm"
+                        className="btn btn-secondary btn-sm resume-action-btn"
                         style={{ padding: '7px 18px', fontSize: '0.82rem', display: 'inline-flex', alignItems: 'center', gap: '6px' }}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          handleDownloadResume();
-                        }}
+                        onClick={() => handleDownloadResume()}
                         disabled={downloadingPdf}
                         title="Download Uploaded Master Resume"
                       >

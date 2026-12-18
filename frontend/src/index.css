@@ -455,6 +455,26 @@ body {
   border: 1px solid transparent;
   outline: none;
   user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.btn:active:not(:disabled) {
+  transform: scale(0.96) translateY(1px);
+}
+
+.resume-dropzone-box {
+  -webkit-tap-highlight-color: transparent;
+}
+
+.resume-action-btn {
+  -webkit-tap-highlight-color: transparent !important;
+  transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.14s ease, background 0.14s ease !important;
+}
+
+.resume-action-btn:active:not(:disabled) {
+  transform: scale(0.94) translateY(1.5px) !important;
+  filter: brightness(0.95);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.14) !important;
 }
 
 .btn-primary {
