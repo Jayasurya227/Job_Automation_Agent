@@ -58,6 +58,7 @@ class DiscoveredJob(BaseModel):
     date_posted: str = Field(default="", description="Date posted or age of listing")
     apply_type: str = Field(default="1-Click", description="Application type: '1-Click' or 'External'")
     external_url: Optional[str] = Field(default=None, description="Direct employer ATS link if external")
+    card_skills: List[str] = Field(default_factory=list, description="Skill tags extracted directly from search card")
 
 
 def load_candidate_preferences(user_id: Optional[int] = None) -> Dict[str, Any]:
@@ -87,82 +88,31 @@ def load_candidate_preferences(user_id: Optional[int] = None) -> Dict[str, Any]:
         }
 
 
-def is_title_relevant(job_title: str, target_roles: List[str]) -> bool:
+def is_title_relevant(
+    job_title: str,
+    target_roles: List[str],
+    card_skills: Optional[List[str]] = None,
+    description: str = "",
+    user_skills: Optional[List[str]] = None,
+    user_id: Optional[int] = None,
+) -> bool:
     """
-    Strict Title-Related Filter (Step 1):
-    Ensures scraped job titles belong to the candidate's target career domains.
-    Eliminates unrelated keyword-stuffed jobs (e.g. Cyber Security with Python, PowerBI with Python, Tech Support).
+    100% Dynamic Profile-Driven Card Relevance Gate (Zero Hardcoded Roles or Blocklists).
+    Delegates to app.agent.relevance.filter_relevant_cards_dynamic.
     """
     if not job_title or not job_title.strip():
         return False
 
-    title_lower = job_title.lower().strip()
+    from app.agent.relevance import filter_relevant_cards_dynamic
 
-    normalized_targets = [r.lower().strip() for r in target_roles if r.strip()]
-    if not normalized_targets:
-        return True
-
-    # 1. Negative Patterns: Non-engineering or unrelated career tracks
-    negative_patterns = [
-        (["cyber", "security", "soc analyst", "infosec", "penetration tester"], "cyber security"),
-        (["power bi", "powerbi", "tableau", "qlik", "business intelligence"], "bi/reporting"),
-        (["technical support", "desktop support", "it support", "helpdesk", "service desk", "customer care", "bpo", "telecaller", "call center", "voice process"], "support"),
-        (["sales", "business development", "bde", "inside sales", "telemarketing", "digital marketing", "seo executive", "seo analyst"], "sales & marketing"),
-        (["recruiter", "talent acquisition", "hr executive", "hr generalist"], "hr"),
-        (["data entry", "back office", "computer operator"], "data entry"),
-        (["manual tester", "manual qa", "manual testing"], "manual testing"),
-        (["hardware engineer", "network administrator", "desktop engineer", "system administrator"], "hardware/sysadmin"),
-    ]
-
-    for keywords, category in negative_patterns:
-        user_wants_category = any(
-            any(kw in target for kw in keywords) for target in normalized_targets
-        )
-        if not user_wants_category:
-            for kw in keywords:
-                if re.search(r'\b' + re.escape(kw) + r'\b', title_lower):
-                    logger.info(f"🚫 Title Filter DROPPED unrelated '{job_title}' (Matched negative keyword: '{kw}')")
-                    return False
-
-    # 2. Positive Match: Title must belong to candidate's target roles / career tracks
-    for target in normalized_targets:
-        if target in title_lower:
-            return True
-
-    # Skill/Domain tokens derived from target roles
-    domain_tokens = set()
-    for target in normalized_targets:
-        if "ai" in target.split() or "genai" in target or "gen ai" in target:
-            domain_tokens.update(["ai", "artificial intelligence", "genai", "generative ai", "llm", "deep learning", "nlp"])
-        if "ml" in target.split() or "machine learning" in target:
-            domain_tokens.update(["ml", "machine learning", "data scientist"])
-        if "python" in target:
-            domain_tokens.update(["python", "django", "fastapi", "flask", "backend"])
-        if "full stack" in target or "fullstack" in target:
-            domain_tokens.update(["full stack", "fullstack", "frontend", "backend", "mern", "mean", "web developer"])
-        
-        words = re.findall(r'[a-zA-Z0-9]+', target)
-        for w in words:
-            if len(w) > 2 and w not in ["engineer", "developer", "fresher", "intern", "junior", "lead", "specialist", "associate"]:
-                domain_tokens.add(w)
-
-    dev_words = ["developer", "engineer", "sde", "programmer", "architect", "analyst"]
-
-    has_domain_token = any(re.search(r'\b' + re.escape(tok) + r'\b', title_lower) for tok in domain_tokens)
-    has_dev_word = any(re.search(r'\b' + re.escape(dw) + r'\b', title_lower) for dw in dev_words)
-
-    if has_domain_token:
-        return True
-
-    is_software_target = any(
-        any(sw in target for sw in ["developer", "software", "engineer", "full stack", "backend", "python"])
-        for target in normalized_targets
+    kept = filter_relevant_cards_dynamic(
+        [{"title": job_title, "card_skills": card_skills or [], "description": description or ""}],
+        target_roles=target_roles or [],
+        user_skills=user_skills,
+        user_id=user_id,
+        use_ai_batch=False,
     )
-    if is_software_target and ("software engineer" in title_lower or "software developer" in title_lower or "sde" in title_lower or "backend" in title_lower):
-        return True
-
-    logger.info(f"🚫 Title Filter DROPPED non-matching title '{job_title}' (Does not match target roles: {normalized_targets})")
-    return False
+    return len(kept) > 0
 
 
 _ENTRY_LEVEL_SENIOR_TITLE_RE = re.compile(
@@ -273,11 +223,6 @@ def _run_jobspy_sync(
             # Normalize portal branding display
             site = "Indeed" if raw_site.lower() == "indeed" else raw_site.title()
 
-            # Strict Title-Related Relevance Filter (Step 1)
-            effective_roles = target_roles or [search_term]
-            if not is_title_relevant(title, effective_roles):
-                continue
-
             # Upfront Expiry Filter: Drop expired / closed listings immediately
             desc_lower = (desc or "").lower()
             is_job_expired = bool(
@@ -297,6 +242,11 @@ def _run_jobspy_sync(
             # Entry-level / fresher guard for 0-1 years target
             if is_senior_title_for_entry_level(title, experience_level):
                 logger.debug(f"Skipping senior {site} listing: '{title}' at '{company}'")
+                continue
+
+            # Dynamic Profile-Driven Relevance Filter
+            effective_roles = target_roles or [search_term]
+            if not is_title_relevant(title, effective_roles, description=desc, user_id=user_id):
                 continue
 
             # Format compensation if available
@@ -602,6 +552,85 @@ def check_naukri_end_of_pages(page, raw_cards_count: int) -> Tuple[bool, str]:
     return False, "More pages potentially available."
 
 
+def _extract_naukri_card_details(card: Any, fallback_location: str = "") -> Dict[str, Any]:
+    """Extracts title, URL, company, location, snippet, skill tags, salary, date, and experience from a Naukri card."""
+    title_elem = card.query_selector("a.title") or card.query_selector(".title")
+    title = title_elem.inner_text().strip() if title_elem else ""
+    job_url = title_elem.get_attribute("href") if title_elem else ""
+    if job_url and not job_url.startswith("http"):
+        job_url = "https://www.naukri.com" + job_url
+
+    comp_elem = card.query_selector("a.comp-name") or card.query_selector(".subTitle") or card.query_selector("[class*='comp-name']")
+    company = comp_elem.inner_text().strip() if comp_elem else ""
+
+    loc_elem = card.query_selector(".loc-wrap") or card.query_selector(".location") or card.query_selector("[class*='loc-wrap']")
+    loc = loc_elem.inner_text().strip() if loc_elem else fallback_location
+
+    desc_elem = card.query_selector(".job-desc") or card.query_selector(".job-description") or card.query_selector("[class*='job-desc']")
+    desc = desc_elem.inner_text().strip() if desc_elem else ""
+
+    sal_elem = card.query_selector(".sal-wrap") or card.query_selector(".salary") or card.query_selector("[class*='sal-wrap']")
+    salary_str = sal_elem.inner_text().strip() if sal_elem else ""
+
+    date_elem = (
+        card.query_selector(".job-post-day") or
+        card.query_selector("span.date") or
+        card.query_selector(".type") or
+        card.query_selector(".tuple-sub-title")
+    )
+    date_posted = date_elem.inner_text().strip() if date_elem else "Past 24 Hours"
+
+    exp_elem = (
+        card.query_selector(".exp-wrap") or
+        card.query_selector("span.expwdth") or
+        card.query_selector(".experience")
+    )
+    card_exp = exp_elem.inner_text().strip() if exp_elem else ""
+
+    # Extract skill chips/tags displayed directly on Naukri search cards
+    card_skills: List[str] = []
+    seen_skills = set()
+    skill_selectors = [
+        "ul.tags-gt li",
+        ".tags-gt li",
+        ".tags-gt span",
+        "li.tag-li",
+        "[class*='tags-gt'] li",
+    ]
+    for s_sel in skill_selectors:
+        try:
+            tag_elems = card.query_selector_all(s_sel) or []
+        except Exception:
+            tag_elems = []
+        for el in tag_elems:
+            try:
+                raw_tag = (el.inner_text() or "").strip()
+            except Exception:
+                continue
+            if not raw_tag or len(raw_tag) > 50:
+                continue
+            if raw_tag in {"•", "·", "|", "..."} or re.match(r"^\+\d+", raw_tag):
+                continue
+            norm_tag = raw_tag.lower()
+            if norm_tag not in seen_skills:
+                seen_skills.add(norm_tag)
+                card_skills.append(raw_tag)
+        if card_skills:
+            break
+
+    return {
+        "title": title,
+        "job_url": job_url,
+        "company": company,
+        "location": loc,
+        "description": desc,
+        "salary": salary_str,
+        "date_posted": date_posted,
+        "card_exp": card_exp,
+        "card_skills": card_skills,
+    }
+
+
 def _build_scraper_proxy_attempts(user_id: Optional[int]) -> List[Tuple[Optional[Dict[str, str]], bool]]:
     """
     Builds ordered (proxy_cfg, is_cookie_free) pairs for Naukri discovery:
@@ -759,6 +788,10 @@ def _scrape_naukri_sync(
 
         seen_job_urls = set()
         effective_roles = target_roles or [search_term]
+        from app.agent.relevance import extract_profile_skill_set, filter_relevant_cards_dynamic
+        prof_roles, user_skills = extract_profile_skill_set(user_id=target_uid)
+        if not target_roles and prof_roles:
+            effective_roles = prof_roles
         page = None
         total_attempts = len(attempts)
 
@@ -857,56 +890,22 @@ def _scrape_naukri_sync(
                 is_end, end_reason = check_naukri_end_of_pages(page, len(cards))
 
                 page_cards_added = 0
+                candidate_cards = []
                 for card in cards:
                     try:
-                        title_elem = card.query_selector("a.title") or card.query_selector(".title")
-                        title = title_elem.inner_text().strip() if title_elem else ""
-                        job_url = title_elem.get_attribute("href") if title_elem else ""
+                        card_info = _extract_naukri_card_details(card, fallback_location=location)
+                        title = card_info["title"]
+                        job_url = card_info["job_url"]
 
-                        if not title or not job_url:
+                        if not title or not job_url or job_url in seen_job_urls:
                             continue
 
-                        if not job_url.startswith("http"):
-                            job_url = "https://www.naukri.com" + job_url
-
-                        # Avoid duplicate URLs within the same search session
-                        if job_url in seen_job_urls:
-                            continue
-
-                        # Strict Title-Related Relevance Filter (Step 1)
-                        if not is_title_relevant(title, effective_roles):
-                            continue
-
-                        comp_elem = card.query_selector("a.comp-name") or card.query_selector(".subTitle") or card.query_selector("[class*='comp-name']")
-                        company = comp_elem.inner_text().strip() if comp_elem else ""
-
-                        loc_elem = card.query_selector(".loc-wrap") or card.query_selector(".location") or card.query_selector("[class*='loc-wrap']")
-                        loc = loc_elem.inner_text().strip() if loc_elem else location
-
-                        desc_elem = card.query_selector(".job-desc") or card.query_selector(".job-description") or card.query_selector("[class*='job-desc']")
-                        desc = desc_elem.inner_text().strip() if desc_elem else ""
-
-                        sal_elem = card.query_selector(".sal-wrap") or card.query_selector(".salary") or card.query_selector("[class*='sal-wrap']")
-                        salary_str = sal_elem.inner_text().strip() if sal_elem else ""
-
-                        date_elem = (
-                            card.query_selector(".job-post-day") or
-                            card.query_selector("span.date") or
-                            card.query_selector(".type") or
-                            card.query_selector(".tuple-sub-title")
-                        )
-                        date_posted = date_elem.inner_text().strip() if date_elem else "Past 24 Hours"
+                        date_posted = card_info["date_posted"]
                         if not is_date_within_freshness(date_posted, freshness_days):
                             logger.debug(f"Skipping stale Naukri card '{title}' posted '{date_posted}' (limit={freshness_days}d)")
                             continue
 
-                        exp_elem = (
-                            card.query_selector(".exp-wrap") or
-                            card.query_selector("span.expwdth") or
-                            card.query_selector(".experience")
-                        )
-                        card_exp = exp_elem.inner_text().strip() if exp_elem else ""
-
+                        card_exp = card_info["card_exp"]
                         if is_senior_title_for_entry_level(title, experience_level):
                             logger.debug(f"Skipping senior Naukri title '{title}' for entry-level target ({experience_level})")
                             continue
@@ -917,23 +916,38 @@ def _scrape_naukri_sync(
                                 logger.debug(f"Skipping senior job card '{title}' requiring '{card_exp}'")
                                 continue
 
-                        seen_job_urls.add(job_url)
-                        raw_jobs.append(
-                            DiscoveredJob(
-                                title=title,
-                                company=company,
-                                location=loc,
-                                portal="naukri",
-                                job_url=job_url,
-                                description=desc,
-                                salary=salary_str,
-                                date_posted=date_posted,
-                            )
-                        )
-                        page_cards_added += 1
+                        candidate_cards.append(card_info)
                     except Exception as card_err:
                         logger.debug(f"Error parsing single Naukri card: {card_err}")
                         continue
+
+                relevant_cards = filter_relevant_cards_dynamic(
+                    candidate_cards,
+                    target_roles=effective_roles,
+                    expanded_roles=effective_roles,
+                    user_skills=user_skills,
+                    user_id=target_uid,
+                    use_ai_batch=True,
+                )
+                for card_info in relevant_cards:
+                    job_url = card_info["job_url"]
+                    if job_url in seen_job_urls:
+                        continue
+                    seen_job_urls.add(job_url)
+                    raw_jobs.append(
+                        DiscoveredJob(
+                            title=card_info["title"],
+                            company=card_info["company"],
+                            location=card_info["location"],
+                            portal="naukri",
+                            job_url=job_url,
+                            description=card_info["description"],
+                            salary=card_info["salary"],
+                            date_posted=card_info["date_posted"],
+                            card_skills=card_info["card_skills"],
+                        )
+                    )
+                    page_cards_added += 1
 
                 # Emit live SSE progress event after completing current page
                 emit_scraper_progress({
@@ -1334,8 +1348,7 @@ async def discover_jobs(
                 elif isinstance(res, list):
                     all_jobs.extend(res)
 
-    # Strict Title-Related Relevance Filter accepting all expanded synonyms
-    all_jobs = [j for j in all_jobs if is_title_relevant(j.title, deduped_targets)]
+    # Cards are already dynamically filtered inside each portal worker using card_skills + description + AI batch
 
     # 3. Deduplication against SQLite Database
     if not deduplicate:

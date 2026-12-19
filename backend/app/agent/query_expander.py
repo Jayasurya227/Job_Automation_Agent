@@ -35,13 +35,34 @@ class RoleCluster(BaseModel):
     combined_query: str = Field(..., description="Unified comma-separated keyword query for native portal search (e.g. 'AI Engineer, Gen AI, Machine Learning')")
 
 
+def _is_poisoned_fallback_entry(entry: Dict[str, Any]) -> bool:
+    """Detects fallback entries that were mistakenly persisted during API outages."""
+    if not isinstance(entry, dict):
+        return True
+    if entry.get("source") == "fallback":
+        return True
+    primary = str(entry.get("primary_role") or "").strip().lower()
+    syns = [str(s).strip().lower() for s in (entry.get("search_synonyms") or [])]
+    if primary and syns and syns[0] == primary and f"associate {primary}" in syns and len(syns) <= 3:
+        return True
+    return False
+
+
 def _load_cache() -> None:
-    """Loads cached role expansions from disk into memory."""
+    """Loads cached role expansions from disk into memory, stripping poisoned fallback entries."""
     global _IN_MEMORY_CACHE
     if not _IN_MEMORY_CACHE and CACHE_FILE.exists():
         try:
             with open(CACHE_FILE, "r", encoding="utf-8") as f:
-                _IN_MEMORY_CACHE = json.load(f)
+                raw_cache = json.load(f)
+            if isinstance(raw_cache, dict):
+                cleaned = {
+                    k: v for k, v in raw_cache.items()
+                    if not _is_poisoned_fallback_entry(v)
+                }
+                _IN_MEMORY_CACHE = cleaned
+                if len(cleaned) != len(raw_cache):
+                    _save_cache()
         except Exception as e:
             logger.warning(f"Could not load query expansion cache: {e}")
             _IN_MEMORY_CACHE = {}
@@ -168,11 +189,8 @@ def expand_target_role(role: str, model_name: str = DEFAULT_MODEL) -> RoleCluste
         return cluster
 
     except Exception as err:
-        logger.warning(f"Claude query expansion failed for '{clean_role}' ({err}). Using dynamic algorithmic fallback.")
-        fallback = _fallback_expand_role(clean_role)
-        _IN_MEMORY_CACHE[cache_key] = fallback.model_dump()
-        _save_cache()
-        return fallback
+        logger.warning(f"Claude query expansion failed for '{clean_role}' ({err}). Returning transient algorithmic fallback without caching.")
+        return _fallback_expand_role(clean_role)
 
 
 def expand_multiple_roles(roles: List[str]) -> List[RoleCluster]:
