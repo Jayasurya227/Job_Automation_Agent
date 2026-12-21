@@ -173,7 +173,7 @@ def expand_target_role(role: str, model_name: str = DEFAULT_MODEL) -> RoleCluste
         response = execute_with_rate_limit(
             claude_client.messages.create,
             model=model_name,
-            max_tokens=400,
+            max_tokens=2000,
             system=system_instruction,
             messages=[{"role": "user", "content": prompt}],
         )
@@ -286,7 +286,7 @@ def check_preference_spelling(
             response = execute_with_rate_limit(
                 claude_client.messages.create,
                 model=model_name,
-                max_tokens=400,
+                max_tokens=2000,
                 system=system_instruction,
                 messages=[{"role": "user", "content": prompt}],
             )

@@ -180,7 +180,7 @@ def _evaluate_cards_batch_with_ai(
         response = execute_with_rate_limit(
             claude_client.messages.create,
             model=model_name,
-            max_tokens=500,
+            max_tokens=2500,
             system=system_prompt,
             messages=[{"role": "user", "content": user_prompt}],
         )
