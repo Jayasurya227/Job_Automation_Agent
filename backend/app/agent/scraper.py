@@ -1145,6 +1145,39 @@ def filter_search_locations(locations: List[str]) -> List[str]:
     return real_cities if real_cities else cleaned
 
 
+def _consume_rotation_step(rotation_step: Optional[int], user_id: Optional[int]) -> int:
+    """Returns deterministic step if supplied, else advances the per-user rotation counter once."""
+    if rotation_step is not None:
+        return max(0, int(rotation_step))
+    uid = int(user_id) if user_id is not None else 0
+    with _user_rotation_lock:
+        step_idx = _user_rotation_steps.get(uid, 0)
+        _user_rotation_steps[uid] = step_idx + 1
+    return step_idx
+
+
+def select_dynamic_url_keyword(
+    primary_role: str,
+    synonyms: Optional[List[str]] = None,
+    epoch: int = 0,
+) -> str:
+    """
+    Dynamically selects the search keyword for Naukri URL building across rotation epochs.
+    Epoch 0 always uses the user's primary role; subsequent epochs rotate cleanly across
+    AI-expanded equivalent titles without duplicating entries or hardcoding any role.
+    """
+    candidates: List[str] = []
+    seen = set()
+    for term in [primary_role, *(synonyms or [])]:
+        clean = (term or "").strip()
+        if clean and clean.lower() not in seen:
+            seen.add(clean.lower())
+            candidates.append(clean)
+    if not candidates:
+        return primary_role
+    return candidates[max(0, int(epoch)) % len(candidates)]
+
+
 def select_rotating_search_pairs(
     roles: List[str],
     locations: List[str],
@@ -1164,17 +1197,10 @@ def select_rotating_search_pairs(
     if total == 0:
         return []
 
+    step_idx = _consume_rotation_step(rotation_step, user_id)
     batch_size = min(max(1, max_pairs), total)
     if total <= batch_size:
         return all_pairs
-
-    if rotation_step is not None:
-        step_idx = max(0, int(rotation_step))
-    else:
-        uid = int(user_id) if user_id is not None else 0
-        with _user_rotation_lock:
-            step_idx = _user_rotation_steps.get(uid, 0)
-            _user_rotation_steps[uid] = step_idx + 1
 
     start_idx = (step_idx * batch_size) % total
     return [all_pairs[(start_idx + offset) % total] for offset in range(batch_size)]
@@ -1241,13 +1267,16 @@ async def discover_jobs(
 
     # Rotate dynamically across ALL user-selected (Role, Location) pairs while keeping
     # per-run execution bounded to `max_pairs_per_run` (default 2) for Akamai safety.
+    effective_step = _consume_rotation_step(rotation_step, user_id)
+    total_pairs = len(build_interleaved_search_pairs(roles_to_search, locs_to_search))
     search_pairs = select_rotating_search_pairs(
         roles=roles_to_search,
         locations=locs_to_search,
         max_pairs=max_pairs_per_run,
-        rotation_step=rotation_step,
+        rotation_step=effective_step,
         user_id=user_id,
     )
+    url_epoch = (effective_step * len(search_pairs)) // max(1, total_pairs) if search_pairs else effective_step
 
     # Expand only the roles active in this run's rotated slice to avoid wasted LLM calls
     active_roles_for_run: List[str] = []
@@ -1284,8 +1313,16 @@ async def discover_jobs(
 
         current_cluster = cluster_by_role.get(current_role.lower())
         combined_q = current_cluster.combined_query if current_cluster else current_role
+        naukri_query_term = select_dynamic_url_keyword(
+            primary_role=current_role,
+            synonyms=(current_cluster.search_synonyms if current_cluster else []),
+            epoch=url_epoch,
+        )
 
-        logger.info(f"Scanning portals in parallel for [{pair_idx+1}/{len(search_pairs)}]: '{current_role}' (Expanded: '{combined_q}') in '{current_loc}'...")
+        logger.info(
+            f"Scanning portals in parallel for [{pair_idx+1}/{len(search_pairs)}]: "
+            f"'{current_role}' (Naukri URL Query: '{naukri_query_term}' [epoch={url_epoch}], Expanded: '{combined_q}') in '{current_loc}'..."
+        )
 
         # Concurrent parallel crawl tasks for current search pair
         crawl_tasks = []
@@ -1326,7 +1363,7 @@ async def discover_jobs(
         # 2. Playwright Scraping for Naukri if requested
         if "naukri" in [p.lower() for p in portal_list]:
             crawl_tasks.append(scrape_naukri_playwright(
-                search_term=current_role,
+                search_term=naukri_query_term,
                 location=current_loc,
                 results_wanted=per_query_results,
                 freshness_days=effective_freshness,
