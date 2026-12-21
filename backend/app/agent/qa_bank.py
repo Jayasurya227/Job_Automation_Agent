@@ -293,13 +293,15 @@ def generate_ai_screening_answer(
     try:
         response = claude_client.messages.create(
             model=DEFAULT_MODEL,
-            max_tokens=250,
+            max_tokens=1500,
             system=system_instruction,
             messages=[{"role": "user", "content": prompt}],
         )
         if response.stop_reason == "refusal":
             raise RuntimeError("AI model declined to answer this screening question.")
         ans = response_text(response).strip().strip('"\'')
+        if not ans:
+            raise ValueError("Empty text response from AI model.")
 
         # Clean numeric fields if needed
         if field_type == "number":
