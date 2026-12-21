@@ -6,7 +6,7 @@ Standards: Rule 2 (Hardcore Security - Single Secret Boundary), Rule 3 (Low Code
 import os
 import threading
 from pathlib import Path
-from typing import Any, List, Optional, Dict, Tuple
+from typing import Any, List, Optional, Dict, Tuple, Set
 from dotenv import load_dotenv
 import anthropic
 
@@ -60,15 +60,56 @@ DEFAULT_MODEL: str = os.getenv("CLAUDE_MODEL", "claude-haiku-5-5")
 DEFAULT_PACING_SECONDS: float = 2.5
 
 # Match-score routing (single source of truth for every module)
-# >= AUTO_APPLY_MATCH_THRESHOLD (75%) -> Autonomous 1-Click Apply (Elite match)
-# 70% to 74% -> Reserve Pool (Archived for safe backup)
+# >= 70% -> Review Queue ('Ready') for External / High-Score-First 1-Click Apply
 # Below 70% -> Discard immediately.
 READY_MATCH_THRESHOLD: int = 70
-AUTO_APPLY_MATCH_THRESHOLD: int = 75
+AUTO_APPLY_MATCH_THRESHOLD: int = 70
+
+# Standardized discovery & application limits across all users
+STANDARD_FRESHNESS_DAYS: int = 7
+STANDARD_DAILY_APPLY_CAP: int = 20
+STANDARD_BATCH_LIMIT: int = 25
 
 # Auto-Pilot submits matching jobs without review only when this is true.
 # Off by default: matching jobs stay 'Ready' for your one-click approval.
 AUTOPILOT_AUTO_SUBMIT: bool = os.getenv("AUTOPILOT_AUTO_SUBMIT", "true").lower() == "true"
+
+
+def parse_allowed_user_ids(raw_value: str) -> Optional[Set[int]]:
+    """Parses comma-separated user IDs into a set, returning None when unrestricted."""
+    cleaned = (raw_value or "").strip()
+    if not cleaned:
+        return None
+    allowed: Set[int] = set()
+    for part in cleaned.split(","):
+        token = part.strip()
+        if not token:
+            continue
+        try:
+            uid = int(token)
+            if uid > 0:
+                allowed.add(uid)
+        except ValueError:
+            continue
+    return allowed
+
+
+def is_user_execution_allowed(user_id: Optional[int]) -> bool:
+    """
+    Returns True when browser/proxy automation is permitted for user_id.
+    When AUTOPILOT_ALLOWED_USER_IDS is empty/unset, all active users are permitted.
+    When set (e.g. '1' or '1,2'), only listed user IDs run; all others stay paused safely.
+    """
+    raw_allow = os.getenv("AUTOPILOT_ALLOWED_USER_IDS", "")
+    allowed = parse_allowed_user_ids(raw_allow)
+    if allowed is None:
+        return True
+    if user_id is None:
+        return False
+    try:
+        return int(user_id) in allowed
+    except (ValueError, TypeError):
+        return False
 
 # Multi-User JWT Security Configuration
 ENVIRONMENT: str = os.getenv("ENVIRONMENT", os.getenv("ENV", "development")).lower()

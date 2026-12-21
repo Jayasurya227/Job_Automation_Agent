@@ -6,7 +6,7 @@ Standards: Rule 2 (Input Validation & Type-Safety), Rule 3 (Concise & Accurate).
 from typing import List, Literal, Optional
 from pydantic import BaseModel, Field
 
-from app.config import READY_MATCH_THRESHOLD
+from app.config import READY_MATCH_THRESHOLD, STANDARD_FRESHNESS_DAYS, STANDARD_DAILY_APPLY_CAP, STANDARD_BATCH_LIMIT
 
 class AnalyzeJobRequest(BaseModel):
     """Payload sent to analyze, score, tailor, and track a job."""
@@ -102,7 +102,7 @@ class PipelineMetrics(BaseModel):
     ready_to_apply_count: int
     applied_count: int
     applied_today: Optional[int] = 0
-    max_daily_apps: Optional[int] = 7
+    max_daily_apps: Optional[int] = STANDARD_DAILY_APPLY_CAP
     interview_count: int
     offer_count: int
     has_uploaded_resume: bool = False
@@ -114,8 +114,8 @@ class DiscoverJobsRequest(BaseModel):
     location: Optional[str] = Field(default=None, description="Target location or 'Remote'")
     locations: Optional[List[str]] = Field(default=None, description="List of target locations to scrape dynamically")
     portals: Optional[List[str]] = Field(default=["naukri"], description="List of job portals to scrape")
-    results_wanted: int = Field(default=25, ge=1, le=50, description="Number of results to query per portal (Safe limit: 1-50 for anti-bot compliance)")
-    freshness_days: Optional[int] = Field(default=1, ge=0, le=30, description="Posting freshness in days (1 = last 24 hours)")
+    results_wanted: int = Field(default=STANDARD_BATCH_LIMIT, ge=1, le=50, description="Number of results to query per portal (Standardized: 25)")
+    freshness_days: Optional[int] = Field(default=STANDARD_FRESHNESS_DAYS, ge=0, le=30, description="Posting freshness in days (Standardized: 7 days)")
     experience_level: Optional[str] = Field(default=None, description="Experience level filter (e.g. '0-1', '1-2', '2-4', 'all')")
     min_match_score: int = Field(default=READY_MATCH_THRESHOLD, ge=0, le=100, description="Minimum match score to mark job as Ready")
     max_process: Optional[int] = Field(default=None, ge=1, le=150, description="Maximum new jobs to score and ingest in this run")

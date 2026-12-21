@@ -30,7 +30,18 @@ from sqlalchemy.orm import Session
 
 logger = logging.getLogger("main")
 
-from app.config import CORS_ORIGINS, CORS_ALLOW_ALL, OUTPUT_DIR, BASE_DIR, READY_MATCH_THRESHOLD
+from app.config import (
+    CORS_ORIGINS,
+    CORS_ALLOW_ALL,
+    OUTPUT_DIR,
+    BASE_DIR,
+    READY_MATCH_THRESHOLD,
+    AUTO_APPLY_MATCH_THRESHOLD,
+    STANDARD_FRESHNESS_DAYS,
+    STANDARD_DAILY_APPLY_CAP,
+    STANDARD_BATCH_LIMIT,
+    is_user_execution_allowed,
+)
 from app.db.session import init_db, get_db
 from app.db.models import User
 from app.core.security import get_current_user, get_optional_current_user, get_current_user_from_token_or_header
@@ -39,6 +50,15 @@ DbSession = Annotated[Session, Depends(get_db)]
 CurrentUser = Annotated[User, Depends(get_current_user)]
 OptionalUser = Annotated[Optional[User], Depends(get_optional_current_user)]
 CurrentUserOrQuery = Annotated[User, Depends(get_current_user_from_token_or_header)]
+
+
+def ensure_user_execution_allowed(user_id: int) -> None:
+    """Blocks browser/proxy endpoints cleanly when user is paused via AUTOPILOT_ALLOWED_USER_IDS."""
+    if not is_user_execution_allowed(user_id):
+        raise HTTPException(
+            status_code=503,
+            detail="Automation is temporarily paused while upgrading proxy capacity. Your Naukri session and saved jobs remain safe."
+        )
 
 from app.db import crud
 from app.routers.auth import router as auth_router
@@ -475,6 +495,7 @@ async def trigger_job_discovery(req: DiscoverJobsRequest, current_user: CurrentU
     6. Returns structured IngestionReport scoped strictly to current_user.
     """
     user_id = current_user.id
+    ensure_user_execution_allowed(user_id)
     try:
         report = await discover_and_ingest(
             search_term=req.search_term,
@@ -482,10 +503,10 @@ async def trigger_job_discovery(req: DiscoverJobsRequest, current_user: CurrentU
             location=req.location,
             locations=req.locations,
             portals=req.portals,
-            results_wanted=req.results_wanted,
-            freshness_days=req.freshness_days if req.freshness_days is not None else 1,
+            results_wanted=STANDARD_BATCH_LIMIT,
+            freshness_days=STANDARD_FRESHNESS_DAYS,
             experience_level=req.experience_level,
-            min_match_score=req.min_match_score,
+            min_match_score=READY_MATCH_THRESHOLD,
             max_jobs_to_process=req.max_process,
             user_id=user_id,
         )
@@ -677,13 +698,7 @@ def get_pipeline_metrics(db: DbSession, current_user: CurrentUser):
     ready_count = sum(1 for j in jobs if j.applications and j.applications[0].status == "Ready")
     applied_today = crud.get_applied_today_count(db, user_id=user_id)
 
-    max_daily = 7
-    try:
-        from app.agent.scorer import load_profile
-        p = load_profile(user_id=user_id)
-        max_daily = getattr(p.preferences, "autopilot_max_daily_apps", 7) or 7
-    except Exception:
-        pass
+    max_daily = STANDARD_DAILY_APPLY_CAP
 
     has_uploaded_resume = False
     try:
@@ -718,11 +733,11 @@ def update_candidate_profile(profile_data: CandidateProfile, current_user: Curre
     from app.agent.scheduler import autopilot_scheduler
     user_id = current_user.id
 
-    # Strict multi-tenant safety guardrail: ceiling of 50 for Naukri safety
-    if profile_data.preferences.autopilot_max_daily_apps > 50:
-        profile_data.preferences.autopilot_max_daily_apps = 50
-    if profile_data.preferences.manual_discovery_limit > 50:
-        profile_data.preferences.manual_discovery_limit = 50
+    # Enforce standardized discovery & safety defaults across all profiles
+    profile_data.preferences.freshness_days = STANDARD_FRESHNESS_DAYS
+    profile_data.preferences.manual_discovery_limit = STANDARD_BATCH_LIMIT
+    profile_data.preferences.autopilot_auto_apply_score = AUTO_APPLY_MATCH_THRESHOLD
+    profile_data.preferences.autopilot_max_daily_apps = STANDARD_DAILY_APPLY_CAP
 
     save_user_profile(user_id=user_id, profile=profile_data)
     try:
@@ -953,6 +968,7 @@ async def trigger_apply_workflow(req: ApplyWorkflowRequest, db: DbSession, curre
     FastAPI event loop during long-running Playwright + Gemini operations.
     """
     user_id = current_user.id
+    ensure_user_execution_allowed(user_id)
     job = crud.get_job(db=db, job_id=req.job_id, user_id=user_id)
     if not job:
         raise HTTPException(status_code=404, detail="Job not found")
@@ -1178,6 +1194,7 @@ def get_autopilot_status(current_user: CurrentUser):
 async def trigger_autopilot_now(current_user: CurrentUser):
     """Triggers an immediate discovery + apply run outside the regular schedule, scoped strictly to current_user."""
     user_id = current_user.id
+    ensure_user_execution_allowed(user_id)
     logger.info(f"Manual auto-pilot trigger requested for User {user_id}")
     task_id = await autopilot_scheduler.trigger_user_now(user_id=user_id)
     return {
@@ -1196,7 +1213,7 @@ async def toggle_autopilot(current_user: CurrentUser):
     from app.agent.scheduler import get_now_ist, get_portal_timeline_slot
     user_id = current_user.id
     profile = load_user_profile(user_id)
-    new_state = not getattr(profile.preferences, "autopilot_enabled", False)
+    new_state = not getattr(profile.preferences, "autopilot_enabled", True)
     profile.preferences.autopilot_enabled = new_state
     save_user_profile(user_id, profile)
 
@@ -1243,6 +1260,7 @@ async def cancel_user_task(task_id: str, current_user: CurrentUser):
 async def trigger_profile_boost(current_user: CurrentUser):
     """Triggers an on-demand profile booster for current_user's Naukri account."""
     user_id = current_user.id
+    ensure_user_execution_allowed(user_id)
     logger.info(f"Manual profile boost requested for User {user_id}")
     from app.agent.booster import boost_naukri_profile_live
     res = await boost_naukri_profile_live(user_id=user_id, trigger_source="manual")
@@ -1354,6 +1372,7 @@ async def connect_naukri_mobile(req: NaukriMobileConnectRequest, request: Reques
       - 'SUCCESS': if user was already logged in or completed directly.
       - 'ERROR': if credentials or connection failed.
     """
+    ensure_user_execution_allowed(current_user.id)
     logger.info(f"Mobile Naukri connection requested for User {current_user.id} (identifier: {req.identifier[:4]}***)")
     from app.core.proxy_geo import schedule_client_ip_geo_update
     schedule_client_ip_geo_update(current_user.id, request)

@@ -137,7 +137,7 @@ export default function KanbanBoard({
       {
         id: 'Ready',
         title: '⭐ Review',
-        subtitle: '75%+ Matches • External Company Sites & Manual Action',
+        subtitle: '70%+ Matches • External Company Sites & Manual Action',
         color: 'var(--cyan)',
         glow: 'rgba(6, 182, 212, 0.4)',
         badgeClass: 'badge-cyan',
@@ -161,7 +161,7 @@ export default function KanbanBoard({
       {
         id: 'Archived',
         title: '📁 Archive',
-        subtitle: 'Reserve Pool (70% - 74% Backup Leads)',
+        subtitle: 'Low-Match & Manually Archived Leads',
         color: '#8b5cf6',
         glow: 'rgba(139, 92, 246, 0.4)',
         badgeClass: 'badge-purple',

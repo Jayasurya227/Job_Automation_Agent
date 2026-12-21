@@ -80,7 +80,7 @@ export default function StatsBar({ metrics, backendStatus }) {
                 {appliedCount}
               </span>
               <span className="badge badge-indigo" style={{ fontSize: '0.68rem', padding: '1px 6px' }}>
-                Max {metrics?.max_daily_apps || 7}/day
+                Max {metrics?.max_daily_apps || 20}/day
               </span>
             </div>
             <span style={{ fontSize: '0.74rem', color: 'var(--text-secondary)' }}>
@@ -92,22 +92,22 @@ export default function StatsBar({ metrics, backendStatus }) {
           </div>
         </div>
 
-        {/* Card 4: Reserve Pool (70-74%) */}
+        {/* Card 4: Archived Pool */}
         <div className="stat-card" style={{ '--stat-accent': '#a855f7', '--stat-glow': 'rgba(168, 85, 247, 0.2)' }}>
           <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
             <span style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-              Reserve Pool
+              Archived
             </span>
             <div style={{ display: 'flex', alignItems: 'baseline', gap: '8px' }}>
               <span style={{ fontSize: '1.75rem', fontWeight: 800, color: '#6b21a8', letterSpacing: '-0.03em', fontFamily: 'var(--font-mono)' }}>
                 {reserveCount}
               </span>
               <span className="badge badge-purple" style={{ fontSize: '0.68rem', padding: '1px 6px' }}>
-                70% – 74%
+                Archive
               </span>
             </div>
             <span style={{ fontSize: '0.74rem', color: 'var(--text-secondary)' }}>
-              Backup leads in Archive
+              Stored in Archive
             </span>
           </div>
           <div className="stat-icon-wrapper">

@@ -49,27 +49,22 @@ export default function ProfileEditor({ isOpen, onClose, notify, onProfileUpdate
   const [newSkill, setNewSkill] = useState('');
 
   // Dropdown states for Career Preferences
-  const [isFreshnessOpen, setIsFreshnessOpen] = useState(false);
-  const freshnessDropdownRef = useRef(null);
   const [isExpLevelOpen, setIsExpLevelOpen] = useState(false);
   const expLevelDropdownRef = useRef(null);
 
   useEffect(() => {
     function handleClickOutside(event) {
-      if (freshnessDropdownRef.current && !freshnessDropdownRef.current.contains(event.target)) {
-        setIsFreshnessOpen(false);
-      }
       if (expLevelDropdownRef.current && !expLevelDropdownRef.current.contains(event.target)) {
         setIsExpLevelOpen(false);
       }
     }
-    if (isFreshnessOpen || isExpLevelOpen) {
+    if (isExpLevelOpen) {
       document.addEventListener('mousedown', handleClickOutside);
     }
     return () => {
       document.removeEventListener('mousedown', handleClickOutside);
     };
-  }, [isFreshnessOpen, isExpLevelOpen]);
+  }, [isExpLevelOpen]);
 
   const handleDownloadResume = async () => {
     setDownloadingPdf(true);
@@ -149,16 +144,17 @@ export default function ProfileEditor({ isOpen, onClose, notify, onProfileUpdate
   };
 
   const buildSafeProfile = (sourceProfile) => {
-    const cleanDailyCap = parseInt(sourceProfile?.preferences?.autopilot_max_daily_apps, 10);
     const cleanNotice = parseInt(sourceProfile?.preferences?.notice_period_days, 10);
-    const cleanManualLimit = parseInt(sourceProfile?.preferences?.manual_discovery_limit, 10);
     return {
       ...sourceProfile,
       preferences: {
         ...sourceProfile?.preferences,
-        autopilot_max_daily_apps: (!isNaN(cleanDailyCap) && cleanDailyCap >= 1) ? Math.min(50, cleanDailyCap) : 7,
+        freshness_days: 7,
+        manual_discovery_limit: 25,
+        autopilot_auto_apply_score: 70,
+        autopilot_max_daily_apps: 20,
+        autopilot_enabled: sourceProfile?.preferences?.autopilot_enabled ?? true,
         notice_period_days: (!isNaN(cleanNotice) && cleanNotice >= 0) ? cleanNotice : 0,
-        manual_discovery_limit: (!isNaN(cleanManualLimit) && cleanManualLimit >= 5) ? Math.min(50, cleanManualLimit) : 20,
       }
     };
   };
@@ -213,26 +209,18 @@ export default function ProfileEditor({ isOpen, onClose, notify, onProfileUpdate
   const handleSave = async (e) => {
     if (e) e.preventDefault();
 
-    // Security & Account Safety Guardrails (Cap counts at 50 and target roles/locations at 3 for Naukri safety)
-    const rawDailyCap = parseInt(profile?.preferences?.autopilot_max_daily_apps, 10);
-    const rawManualLimit = parseInt(profile?.preferences?.manual_discovery_limit, 10);
+    // Security & Account Safety Guardrails (Cap target roles/locations at 3 for Naukri safety)
     const currentRoles = profile?.preferences?.target_roles || [];
     const currentLocs = profile?.preferences?.preferred_locations || [];
 
-    const isDailyCapExcess = !isNaN(rawDailyCap) && rawDailyCap > 50;
-    const isManualLimitExcess = !isNaN(rawManualLimit) && rawManualLimit > 50;
     const isRolesExcess = currentRoles.length > 3;
     const isLocationsExcess = currentLocs.length > 3;
 
-    if (isDailyCapExcess || isManualLimitExcess || isRolesExcess || isLocationsExcess) {
+    if (isRolesExcess || isLocationsExcess) {
       setSaving(false);
       setSecurityModalData({
-        dailyCap: rawDailyCap,
-        manualLimit: rawManualLimit,
         rolesCount: currentRoles.length,
         locsCount: currentLocs.length,
-        isDailyCapExcess,
-        isManualLimitExcess,
         isRolesExcess,
         isLocationsExcess,
       });
@@ -244,13 +232,9 @@ export default function ProfileEditor({ isOpen, onClose, notify, onProfileUpdate
 
   const handleAutoAdjustAndSave = async () => {
     if (!profile) return;
-    const currentDaily = parseInt(profile?.preferences?.autopilot_max_daily_apps, 10);
-    const currentManual = parseInt(profile?.preferences?.manual_discovery_limit, 10);
     const currentRoles = profile?.preferences?.target_roles || [];
     const currentLocs = profile?.preferences?.preferred_locations || [];
 
-    const adjustedDaily = (!isNaN(currentDaily) && currentDaily > 50) ? 50 : ((!isNaN(currentDaily) && currentDaily >= 1) ? currentDaily : 30);
-    const adjustedManual = (!isNaN(currentManual) && currentManual > 50) ? 50 : ((!isNaN(currentManual) && currentManual >= 5) ? currentManual : 50);
     const adjustedRoles = currentRoles.length > 3 ? currentRoles.slice(0, 3) : currentRoles;
     const adjustedLocs = currentLocs.length > 3 ? currentLocs.slice(0, 3) : currentLocs;
 
@@ -258,8 +242,10 @@ export default function ProfileEditor({ isOpen, onClose, notify, onProfileUpdate
       ...profile,
       preferences: {
         ...profile.preferences,
-        autopilot_max_daily_apps: adjustedDaily,
-        manual_discovery_limit: adjustedManual,
+        freshness_days: 7,
+        manual_discovery_limit: 25,
+        autopilot_auto_apply_score: 70,
+        autopilot_max_daily_apps: 20,
         target_roles: adjustedRoles,
         preferred_locations: adjustedLocs,
       }
@@ -876,115 +862,6 @@ export default function ProfileEditor({ isOpen, onClose, notify, onProfileUpdate
                         );
                       })()}
                     </div>
-
-                    {/* Compact Dropdown: Posting Freshness Rule */}
-                    <div ref={freshnessDropdownRef} style={{ position: 'relative' }}>
-                      <label style={{ display: 'block', fontSize: '0.78rem', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '5px' }}>
-                        Posting Freshness Rule
-                      </label>
-                      {(() => {
-                        const currentVal = profile.preferences?.freshness_days ?? 1;
-                        const FRESHNESS_OPTIONS = [
-                          { value: 1, label: 'Past 24 Hours', icon: '⚡' },
-                          { value: 3, label: 'Past 3 Days', icon: '📅' },
-                          { value: 7, label: 'Past 7 Days', icon: '🗓️' },
-                          { value: 0, label: 'Anytime', icon: '🌐' },
-                        ];
-                        const activeOpt = FRESHNESS_OPTIONS.find((o) => o.value === currentVal) || FRESHNESS_OPTIONS[0];
-
-                        return (
-                          <div style={{ position: 'relative' }}>
-                            <button
-                              id="freshness-dropdown-toggle-btn"
-                              type="button"
-                              className="form-input"
-                              onClick={() => setIsFreshnessOpen((prev) => !prev)}
-                              style={{
-                                width: '100%',
-                                display: 'flex',
-                                alignItems: 'center',
-                                justifyContent: 'space-between',
-                                cursor: 'pointer',
-                                background: '#ffffff',
-                                border: isFreshnessOpen ? '1px solid #06b6d4' : '1px solid var(--border-subtle)',
-                                color: '#0891b2',
-                                fontWeight: 700,
-                                fontSize: '0.84rem',
-                                padding: '8px 12px',
-                                boxShadow: isFreshnessOpen ? '0 0 0 3px rgba(6, 182, 212, 0.15)' : 'none',
-                                transition: 'all 0.15s ease',
-                              }}
-                            >
-                              <span style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                                <span>{activeOpt.icon}</span>
-                                <span>{activeOpt.label}</span>
-                              </span>
-                              {isFreshnessOpen ? <ChevronUp size={15} color="#0891b2" /> : <ChevronDown size={15} color="#0891b2" />}
-                            </button>
-
-                            {/* Floating Dropdown Menu */}
-                            {isFreshnessOpen && (
-                              <div style={{
-                                position: 'absolute',
-                                left: 0,
-                                right: 0,
-                                top: 'calc(100% + 4px)',
-                                background: '#ffffff',
-                                border: '1px solid rgba(6, 182, 212, 0.3)',
-                                borderRadius: '10px',
-                                boxShadow: '0 10px 25px rgba(15, 23, 42, 0.12), 0 4px 10px rgba(6, 182, 212, 0.08)',
-                                zIndex: 60,
-                                padding: '4px',
-                                display: 'flex',
-                                flexDirection: 'column',
-                                gap: '2px',
-                              }}>
-                                {FRESHNESS_OPTIONS.map((opt) => {
-                                  const isSelected = currentVal === opt.value;
-                                  return (
-                                    <div
-                                      key={opt.value}
-                                      onClick={() => {
-                                        setProfile({
-                                          ...profile,
-                                          preferences: { ...profile.preferences, freshness_days: opt.value }
-                                        });
-                                        setIsFreshnessOpen(false);
-                                      }}
-                                      style={{
-                                        display: 'flex',
-                                        alignItems: 'center',
-                                        justifyContent: 'space-between',
-                                        padding: '8px 10px',
-                                        borderRadius: '7px',
-                                        cursor: 'pointer',
-                                        background: isSelected ? 'rgba(6, 182, 212, 0.12)' : 'transparent',
-                                        color: isSelected ? '#0891b2' : 'var(--text-main)',
-                                        fontSize: '0.82rem',
-                                        fontWeight: isSelected ? 700 : 500,
-                                        transition: 'background 0.12s',
-                                      }}
-                                      onMouseEnter={(e) => {
-                                        if (!isSelected) e.currentTarget.style.background = 'rgba(15, 23, 42, 0.04)';
-                                      }}
-                                      onMouseLeave={(e) => {
-                                        if (!isSelected) e.currentTarget.style.background = isSelected ? 'rgba(6, 182, 212, 0.12)' : 'transparent';
-                                      }}
-                                    >
-                                      <span style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                                        <span>{opt.icon}</span>
-                                        <span>{opt.label}</span>
-                                      </span>
-                                      {isSelected && <Check size={14} color="#0891b2" />}
-                                    </div>
-                                  );
-                                })}
-                              </div>
-                            )}
-                          </div>
-                        );
-                      })()}
-                    </div>
                   </div>
 
                   {/* Smart Auto-Pilot Settings Card */}
@@ -1026,159 +903,39 @@ export default function ProfileEditor({ isOpen, onClose, notify, onProfileUpdate
                       <label style={{ display: 'inline-flex', alignItems: 'center', cursor: 'pointer', gap: '8px' }}>
                         <input
                           type="checkbox"
-                          checked={profile.preferences?.autopilot_enabled ?? false}
+                          checked={profile.preferences?.autopilot_enabled ?? true}
                           onChange={(e) => setProfile({
                             ...profile,
                             preferences: { ...profile.preferences, autopilot_enabled: e.target.checked }
                           })}
                           style={{ width: '18px', height: '18px', cursor: 'pointer', accentColor: 'var(--primary)' }}
                         />
-                        <span style={{ fontSize: '0.82rem', fontWeight: 700, color: profile.preferences?.autopilot_enabled ? 'var(--emerald)' : 'var(--text-muted)' }}>
-                          {profile.preferences?.autopilot_enabled ? 'Active (Hourly Auto ON)' : 'Disabled (Manual Only)'}
+                        <span style={{ fontSize: '0.82rem', fontWeight: 700, color: (profile.preferences?.autopilot_enabled ?? true) ? 'var(--emerald)' : 'var(--text-muted)' }}>
+                          {(profile.preferences?.autopilot_enabled ?? true) ? 'Active (Hourly Auto ON)' : 'Disabled (Manual Only)'}
                         </span>
                       </label>
                     </div>
 
-                    {/* Auto-Pilot Rules Row */}
-                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '14px', paddingTop: '4px' }}>
-                      <div>
-                        <label style={{ display: 'block', fontSize: '0.74rem', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '4px' }}>
-                          Active Window (Office Hours)
-                        </label>
-                        <div style={{
-                          fontSize: '0.82rem',
-                          fontWeight: 700,
-                          padding: '7px 12px',
-                          borderRadius: '8px',
-                          background: 'rgba(91, 132, 51, 0.12)',
-                          border: '1px solid rgba(91, 132, 51, 0.25)',
-                          color: '#2d6a4f',
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: '6px'
-                        }}>
-                          <span style={{ width: '8px', height: '8px', borderRadius: '50%', background: '#2d6a4f', display: 'inline-block' }}></span>
-                          9:00 AM – 9:00 PM
-                        </div>
+                    {/* Standardized Office Hours Banner */}
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '10px', paddingTop: '4px', alignItems: 'center' }}>
+                      <div style={{
+                        fontSize: '0.82rem',
+                        fontWeight: 700,
+                        padding: '7px 12px',
+                        borderRadius: '8px',
+                        background: 'rgba(91, 132, 51, 0.12)',
+                        border: '1px solid rgba(91, 132, 51, 0.25)',
+                        color: '#2d6a4f',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '6px'
+                      }}>
+                        <span style={{ width: '8px', height: '8px', borderRadius: '50%', background: '#2d6a4f', display: 'inline-block' }}></span>
+                        9:00 AM – 9:00 PM IST
                       </div>
-
-                      <div>
-                        <label style={{ display: 'block', fontSize: '0.74rem', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '4px' }}>
-                          Auto-Apply Score (Min %)
-                        </label>
-                        <select
-                          className="form-select"
-                          value={profile.preferences?.autopilot_auto_apply_score ?? 75}
-                          onChange={(e) => setProfile({
-                            ...profile,
-                            preferences: { ...profile.preferences, autopilot_auto_apply_score: parseInt(e.target.value) }
-                          })}
-                          style={{ fontSize: '0.82rem', padding: '6px 10px' }}
-                        >
-                          <option value={75}>≥ 75% Match (Recommended)</option>
-                          <option value={80}>≥ 80% Match (High Fit)</option>
-                          <option value={85}>≥ 85% Match (Strict)</option>
-                          <option value={90}>≥ 90% Match (Elite)</option>
-                        </select>
-                      </div>
-
-                      <div>
-                        <label style={{ display: 'block', fontSize: '0.74rem', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '4px' }}>
-                          Daily Application Cap
-                        </label>
-                        <input
-                          id="daily-application-cap-input"
-                          type="number"
-                          inputMode="numeric"
-                          className="form-input"
-                          min={1}
-                          max={50}
-                          value={profile.preferences?.autopilot_max_daily_apps ?? ''}
-                          placeholder="30"
-                          onChange={(e) => {
-                            const val = e.target.value;
-                            if (val === '') {
-                              setProfile({
-                                ...profile,
-                                preferences: { ...profile.preferences, autopilot_max_daily_apps: '' }
-                              });
-                              return;
-                            }
-                            const num = parseInt(val, 10);
-                            setProfile({
-                              ...profile,
-                              preferences: {
-                                ...profile.preferences,
-                                autopilot_max_daily_apps: isNaN(num) ? '' : num
-                              }
-                            });
-                          }}
-                          onBlur={() => {
-                            const current = profile.preferences?.autopilot_max_daily_apps;
-                            let finalVal = 30;
-                            if (current !== '' && current !== null && current !== undefined && !isNaN(Number(current))) {
-                              finalVal = Math.max(1, Number(current));
-                            }
-                            setProfile({
-                              ...profile,
-                              preferences: { ...profile.preferences, autopilot_max_daily_apps: finalVal }
-                            });
-                          }}
-                          style={{ fontSize: '0.82rem', padding: '6px 10px' }}
-                        />
-                        <div style={{ fontSize: '0.67rem', color: 'var(--text-muted)', marginTop: '4px' }}>
-                          Safe limit: 1 – 50 apps/day (Naukri safety)
-                        </div>
-                      </div>
-
-                      <div>
-                        <label style={{ display: 'block', fontSize: '0.74rem', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '4px' }}>
-                          Manual Discover Batch Limit
-                        </label>
-                        <input
-                          id="manual-discovery-limit-input"
-                          type="number"
-                          inputMode="numeric"
-                          className="form-input"
-                          min={5}
-                          max={50}
-                          value={profile.preferences?.manual_discovery_limit ?? ''}
-                          placeholder="50"
-                          onChange={(e) => {
-                            const val = e.target.value;
-                            if (val === '') {
-                              setProfile({
-                                ...profile,
-                                preferences: { ...profile.preferences, manual_discovery_limit: '' }
-                              });
-                              return;
-                            }
-                            const num = parseInt(val, 10);
-                            setProfile({
-                              ...profile,
-                              preferences: {
-                                ...profile.preferences,
-                                manual_discovery_limit: isNaN(num) ? '' : num
-                              }
-                            });
-                          }}
-                          onBlur={() => {
-                            const current = profile.preferences?.manual_discovery_limit;
-                            let finalVal = 50;
-                            if (current !== '' && current !== null && current !== undefined && !isNaN(Number(current))) {
-                              finalVal = Math.max(5, Number(current));
-                            }
-                            setProfile({
-                              ...profile,
-                              preferences: { ...profile.preferences, manual_discovery_limit: finalVal }
-                            });
-                          }}
-                          style={{ fontSize: '0.82rem', padding: '6px 10px' }}
-                        />
-                        <div style={{ fontSize: '0.67rem', color: 'var(--text-muted)', marginTop: '4px' }}>
-                          Safe batch: 5 – 50 jobs per crawl
-                        </div>
-                      </div>
+                      <span style={{ fontSize: '0.76rem', color: 'var(--text-secondary)', fontWeight: 500 }}>
+                        Standardized: Past 7 Days • ≥70% Match (High Score First) • Max 20 Auto-Applies/day
+                      </span>
                     </div>
                   </div>
 
@@ -1643,11 +1400,7 @@ export default function ProfileEditor({ isOpen, onClose, notify, onProfileUpdate
                 }}>
                   {securityModalData.isSpellingNotice
                     ? '⚠️ Spelling looks off. Please check carefully or click below to fix before saving:'
-                    : (securityModalData.isRolesExcess || securityModalData.isLocationsExcess) && (securityModalData.isDailyCapExcess || securityModalData.isManualLimitExcess)
-                      ? '⚠️ Select up to 3 roles/locations and numbers below 50 only due to security and account safety purpose.'
-                      : (securityModalData.isRolesExcess || securityModalData.isLocationsExcess)
-                        ? '⚠️ Select up to 3 target roles and 3 preferred locations only due to security and account safety purpose.'
-                        : '⚠️ Select any number below 50 only due to security and account safety purpose only.'}
+                    : '⚠️ Select up to 3 target roles and 3 preferred locations only due to security and account safety purpose.'}
                 </p>
               </div>
 
@@ -1674,38 +1427,6 @@ export default function ProfileEditor({ isOpen, onClose, notify, onProfileUpdate
                     </span>
                   </div>
                 ))}
-                {securityModalData.isDailyCapExcess && (
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.8rem' }}>
-                    <span style={{ color: '#475569' }}>Daily Application Cap:</span>
-                    <span style={{
-                      background: '#fef2f2',
-                      color: '#dc2626',
-                      border: '1px solid #fecaca',
-                      padding: '2px 8px',
-                      borderRadius: '6px',
-                      fontWeight: 700,
-                      fontSize: '0.78rem'
-                    }}>
-                      {securityModalData.dailyCap} (Max Safe: 50)
-                    </span>
-                  </div>
-                )}
-                {securityModalData.isManualLimitExcess && (
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.8rem' }}>
-                    <span style={{ color: '#475569' }}>Manual Discover Limit:</span>
-                    <span style={{
-                      background: '#fef2f2',
-                      color: '#dc2626',
-                      border: '1px solid #fecaca',
-                      padding: '2px 8px',
-                      borderRadius: '6px',
-                      fontWeight: 700,
-                      fontSize: '0.78rem'
-                    }}>
-                      {securityModalData.manualLimit} (Max Safe: 50)
-                    </span>
-                  </div>
-                )}
                 {securityModalData.isRolesExcess && (
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.8rem' }}>
                     <span style={{ color: '#475569' }}>Target Job Roles:</span>
@@ -1830,11 +1551,7 @@ export default function ProfileEditor({ isOpen, onClose, notify, onProfileUpdate
                       }}
                     >
                       <Check size={14} strokeWidth={2.8} />
-                      {(securityModalData.isRolesExcess || securityModalData.isLocationsExcess) && (securityModalData.isDailyCapExcess || securityModalData.isManualLimitExcess)
-                        ? 'Auto-Adjust Safe Limits & Save'
-                        : (securityModalData.isRolesExcess || securityModalData.isLocationsExcess)
-                          ? 'Auto-Adjust to 3 & Save'
-                          : 'Auto-Adjust to 50 & Save'}
+                      Auto-Adjust to 3 & Save
                     </button>
                   </>
                 )}

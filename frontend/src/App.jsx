@@ -449,14 +449,9 @@ export default function App() {
     const rolesToSearch = savedRoles.length > 0 ? savedRoles.slice(0, 3) : ['Junior AI Engineer'];
     const savedLocs = profile?.preferences?.preferred_locations || profile?.target_locations || [];
     const locsToSearch = savedLocs.length > 0 ? savedLocs.slice(0, 3) : ['Hyderabad'];
-    const freshness = profile?.preferences?.freshness_days ?? 1;
-    const minScore = profile?.preferences?.min_match_score ?? 70;
-
-    // Dynamic freshness label reflecting user's settings (Anytime / 24h / 3d / 7d)
-    const freshnessLabel = 
-      freshness === 0 ? 'anytime' :
-      freshness === 1 ? 'fresh 24h' :
-      `past ${freshness} days`;
+    const freshness = 7;
+    const minScore = 70;
+    const freshnessLabel = 'past 7 days';
 
     // 100% Naukri Auto-Pilot Engine
     const scheduledPortal = 'naukri';
@@ -473,16 +468,16 @@ export default function App() {
     }
 
     try {
-      const manualLimit = profile?.preferences?.manual_discovery_limit || 20;
+      const batchLimit = 25;
       const result = await api.discoverJobs({
         search_terms: rolesToSearch,
         locations: locsToSearch,
         location: locsLabel,
         portals: [scheduledPortal],
-        results_wanted: manualLimit,
+        results_wanted: batchLimit,
         freshness_days: freshness,
         min_match_score: minScore,
-        max_process: Math.max(manualLimit, 30),
+        max_process: 30,
       });
 
       await loadData();
@@ -587,7 +582,7 @@ export default function App() {
 
   const handleStatusChange = async (jobId, newStatus) => {
     if (newStatus === 'Applied') {
-      const maxDaily = profile?.preferences?.autopilot_max_daily_apps || metrics?.max_daily_apps || 7;
+      const maxDaily = metrics?.max_daily_apps || 20;
       const appliedToday = metrics?.applied_today || 0;
       if (appliedToday >= maxDaily) {
         setIsQuotaModalOpen(true);
@@ -642,7 +637,7 @@ export default function App() {
       return;
     }
 
-    const maxDaily = profile?.preferences?.autopilot_max_daily_apps || metrics?.max_daily_apps || 7;
+    const maxDaily = metrics?.max_daily_apps || 20;
     const appliedToday = metrics?.applied_today || 0;
     if (appliedToday >= maxDaily) {
       setIsQuotaModalOpen(true);
@@ -737,13 +732,13 @@ export default function App() {
 
   const statusOptions = [
     { value: 'All', label: 'All Discovered', icon: '🌐', count: jobs.filter(j => j.status !== 'Applied').length },
-    { value: 'Ready', label: 'Review (≥75%)', icon: '⭐', count: jobs.filter(j => j.status === 'Ready').length },
+    { value: 'Ready', label: 'Review (≥70%)', icon: '⭐', count: jobs.filter(j => j.status === 'Ready').length },
     { value: 'Applied', label: 'Applied', icon: '✅', count: jobs.filter(j => j.status === 'Applied').length },
-    { value: 'Archived', label: 'Archive (70–74%)', icon: '📁', count: jobs.filter(j => j.status === 'Archived').length },
+    { value: 'Archived', label: 'Archived', icon: '📁', count: jobs.filter(j => j.status === 'Archived').length },
   ];
   const activeStatusOption = statusOptions.find(o => o.value === statusFilter) || statusOptions[0];
 
-  const maxDaily = profile?.preferences?.autopilot_max_daily_apps || metrics?.max_daily_apps || 7;
+  const maxDaily = metrics?.max_daily_apps || 20;
   const appliedToday = metrics?.applied_today || 0;
   const isQuotaFull = appliedToday >= maxDaily;
 
@@ -823,7 +818,7 @@ export default function App() {
         {/* TAB 1: PIPELINE BOARD */}
         {activeTab === 'pipeline' && (
           <div className="tab-pane-container" style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
-            {/* 1. Smart 3-Step Setup & Naukri Health Checklist (Auto-hidden once all 3 steps are active) */}
+            {/* 1. Smart 2-Step Setup & Naukri Health Checklist (Auto-hidden once both steps are complete) */}
             {(() => {
               if (!metrics || !naukriSession || !profile) {
                 return null;
@@ -831,19 +826,18 @@ export default function App() {
               const hasResume = Boolean(metrics?.has_uploaded_resume);
               const isNaukriConnected = Boolean(naukriSession?.connected && !naukriSession?.expired);
               const isNaukriExpired = Boolean(naukriSession?.expired);
-              const isAutopilotOn = Boolean(autoDiscoverEnabled);
 
-              const completedCount = (hasResume ? 1 : 0) + (isNaukriConnected ? 1 : 0) + (isAutopilotOn ? 1 : 0);
-              if (completedCount === 3) {
+              const completedCount = (hasResume ? 1 : 0) + (isNaukriConnected ? 1 : 0);
+              if (completedCount === 2) {
                 return null;
               }
 
               const headerTitle = isNaukriExpired
                 ? `Naukri Session Expired (${naukriSession?.age_days || 0}d old)`
-                : `Quick Setup Checklist (${completedCount}/3 Complete)`;
+                : `Quick Setup Checklist (${completedCount}/2 Complete)`;
               const headerSubtitle = isNaukriExpired
                 ? 'Re-connect Naukri via OTP and complete the remaining steps to keep Auto-Apply running.'
-                : 'Complete these steps once so your AI agent can discover and apply to Naukri jobs automatically.';
+                : 'Complete these 2 steps once — Auto-Pilot is already active for 9 AM – 9 PM!';
 
               return (
                 <div
@@ -897,18 +891,6 @@ export default function App() {
                             : '2. Connect Naukri (OTP)'}
                       </span>
                       {!isNaukriConnected && <ExternalLink size={11} className="setup-step-arrow" />}
-                    </button>
-
-                    {/* Step 3: Turn ON Auto-Pilot */}
-                    <button
-                      type="button"
-                      className={`setup-step-pill ${isAutopilotOn ? 'is-done' : 'is-pending'}`}
-                      onClick={isAutopilotOn ? undefined : handleToggleAutopilot}
-                      disabled={isAutopilotOn}
-                      title={isAutopilotOn ? 'Auto-Pilot enabled' : 'Click to turn ON Auto-Pilot (9 AM – 9 PM)'}
-                    >
-                      {isAutopilotOn ? <CheckCircle2 size={14} /> : <Power size={14} />}
-                      <span>{isAutopilotOn ? '3. Auto-Pilot ON' : '3. Turn ON Auto-Pilot'}</span>
                     </button>
                   </div>
                 </div>
@@ -1136,7 +1118,7 @@ export default function App() {
                     alignItems: 'center',
                     gap: '6px'
                   }}
-                  title={`Discover ${profile?.preferences?.freshness_days === 0 ? 'anytime' : profile?.preferences?.freshness_days === 1 ? 'fresh 24h' : `past ${profile?.preferences?.freshness_days || 1} days`} jobs now, or wait for the hourly auto-tap`}
+                  title="Discover past 7 days jobs now, or wait for the hourly auto-tap"
                 >
                   {isDiscovering ? (
                     <>
@@ -1165,7 +1147,7 @@ export default function App() {
               onDeleteJob={handleDeleteJob}
               onApplyJob={handle1ClickApply}
               applyingJobId={applyingJobId}
-              maxDaily={profile?.preferences?.autopilot_max_daily_apps || metrics?.max_daily_apps || 7}
+              maxDaily={metrics?.max_daily_apps || 20}
             />
           </div>
         )}
@@ -1274,7 +1256,7 @@ export default function App() {
         isOpen={isQuotaModalOpen}
         onClose={() => setIsQuotaModalOpen(false)}
         appliedCount={metrics?.applied_today || 0}
-        maxDailyLimit={profile?.preferences?.autopilot_max_daily_apps || metrics?.max_daily_apps || 7}
+        maxDailyLimit={metrics?.max_daily_apps || 20}
         onOpenSettings={() => {
           setActiveTab('settings');
           setSettingsTab('profile');

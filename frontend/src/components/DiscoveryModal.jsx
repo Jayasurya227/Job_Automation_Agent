@@ -27,8 +27,8 @@ export default function DiscoveryModal({ isOpen, onClose, profile, onDiscoveryCo
   const [searchTerm, setSearchTerm] = useState(targetRoles[0] || 'Junior AI Engineer');
   const [location, setLocation] = useState(preferredLocs[0] || 'India');
   const [selectedPortals, setSelectedPortals] = useState(['naukri']);
-  const [resultsWanted, setResultsWanted] = useState(4);
-  const [freshnessDays, setFreshnessDays] = useState(profile?.preferences?.freshness_days ?? 1);
+  const [resultsWanted, setResultsWanted] = useState(25);
+  const [freshnessDays, setFreshnessDays] = useState(7);
   const [minMatchScore, setMinMatchScore] = useState(70);
   const [maxProcess, setMaxProcess] = useState(2);
 
@@ -379,30 +379,6 @@ export default function DiscoveryModal({ isOpen, onClose, profile, onDiscoveryCo
                     <span>90% (Strict)</span>
                   </div>
                 </div>
-              </div>
-
-              {/* Posting Freshness (24 Hours Filter) */}
-              <div>
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '8px' }}>
-                  <label style={{ fontSize: '0.85rem', fontWeight: 600, color: 'var(--text-secondary)', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                    <Clock size={15} color="#4a6b28" /> Posting Freshness Filter
-                  </label>
-                  <span style={{ fontSize: '0.74rem', fontWeight: 700, color: '#047857' }}>
-                    {freshnessDays === 1 ? '⚡ 24h Filter Active' : freshnessDays === 3 ? '3 Days Active' : freshnessDays === 7 ? '7 Days Active' : 'All Postings'}
-                  </span>
-                </div>
-                <select
-                  id="discovery-freshness-select"
-                  className="form-select"
-                  value={freshnessDays}
-                  onChange={(e) => setFreshnessDays(Number(e.target.value))}
-                  style={{ width: '100%', fontSize: '0.86rem', padding: '8px 12px' }}
-                >
-                  <option value={1}>⚡ Past 24 Hours (Fastest Callbacks — Recommended)</option>
-                  <option value={3}>📅 Past 3 Days (Recent Openings)</option>
-                  <option value={7}>🗓️ Past 7 Days (Last 1 Week)</option>
-                  <option value={0}>🌐 Anytime (All Active Postings)</option>
-                </select>
               </div>
 
               {/* Portal Selection */}

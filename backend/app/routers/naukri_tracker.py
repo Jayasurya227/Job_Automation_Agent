@@ -15,6 +15,7 @@ from pydantic import BaseModel, Field
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
+from app.config import is_user_execution_allowed
 from app.db.session import get_db
 from app.db.models import User, Job, NaukriNotification
 from app.core.security import get_current_user
@@ -261,6 +262,16 @@ async def sync_naukri_status(
     (data/users/{uid}/browser_session/), parses /myapply/historypage,
     updates local Kanban applications, and saves new notifications.
     """
+    if not is_user_execution_allowed(current_user.id):
+        return NaukriSyncResponse(
+            status="paused",
+            message="Naukri sync is temporarily paused while upgrading proxy capacity.",
+            total_applies=0,
+            application_updates=0,
+            recruiter_actions=0,
+            new_notifications=0,
+            updated_applications=0,
+        )
     tracker = NaukriStatusTracker(user_id=current_user.id, headless=True)
     res = await tracker.sync(db)
     return NaukriSyncResponse(

@@ -12,7 +12,13 @@ from pathlib import Path
 from typing import List, Optional
 from pydantic import BaseModel, Field
 
-from app.config import READY_MATCH_THRESHOLD, AUTO_APPLY_MATCH_THRESHOLD
+from app.config import (
+    READY_MATCH_THRESHOLD,
+    AUTO_APPLY_MATCH_THRESHOLD,
+    STANDARD_FRESHNESS_DAYS,
+    STANDARD_DAILY_APPLY_CAP,
+    STANDARD_BATCH_LIMIT,
+)
 from app.agent.scraper import DiscoveredJob, discover_jobs, load_candidate_preferences
 from app.agent.scorer import analyze_and_score_job
 from app.agent.outreach import generate_outreach
@@ -329,28 +335,21 @@ async def run_autonomous_ingestion(
 
 async def process_1click_applications(
     user_id: int = 1,
-    max_daily_limit: int = 7,
+    max_daily_limit: int = STANDARD_DAILY_APPLY_CAP,
     min_score: int = AUTO_APPLY_MATCH_THRESHOLD,
 ):
     """
     Autonomous 1-Click Apply Worker scoped to user_id:
-    Inspects qualifying jobs in the Review queue ('Ready' status).
+    Inspects qualifying jobs in the Review queue ('Ready' status), sorted highest score first.
     - Checks whether each job is a native 1-Click Apply on Naukri OR an External Company Site link.
     - If Native 1-Click Apply: Agent automatically clicks Apply in the backend (zero human clicks needed)!
     - If External Company Site link: Skips applying for now, marks notes, leaves in Review.
-    - Stops as soon as the daily limit (7) is reached. Leftover jobs remain in Review for tomorrow!
+    - Stops as soon as the standardized daily limit (20) is reached. Leftover jobs stay in Review!
     """
     from app.agent.applier import EasyApplyFiller
-    from app.agent.scorer import load_profile
 
-    try:
-        profile = load_profile(user_id=user_id)
-        raw_max = getattr(profile.preferences, "autopilot_max_daily_apps", max_daily_limit) or max_daily_limit
-        max_daily = min(50, max(1, raw_max))
-        threshold_score = getattr(profile.preferences, "autopilot_auto_apply_score", min_score) or min_score
-    except Exception:
-        max_daily = max_daily_limit
-        threshold_score = min_score
+    max_daily = STANDARD_DAILY_APPLY_CAP
+    threshold_score = AUTO_APPLY_MATCH_THRESHOLD
 
     applied_in_this_run = 0
     filler = EasyApplyFiller(headless=True, user_id=user_id)
@@ -360,18 +359,23 @@ async def process_1click_applications(
         logger.info(f"📊 Auto-Apply quota check for user {user_id}: {applied_today}/{max_daily} applications submitted today.")
 
         if applied_today >= max_daily:
-            logger.info(f"Daily safety quota reached for user {user_id} ({applied_today}/{max_daily}). Leftover jobs stay in Review for tomorrow.")
+            logger.info(f"Daily safety quota reached for user {user_id} ({applied_today}/{max_daily}). Leftover jobs stay in Review.")
             emit_event(f"autopilot:{user_id}", "quota_reached", {"applied_today": applied_today, "max_daily": max_daily, "user_id": user_id})
             emit_event("autopilot", "quota_reached", {"applied_today": applied_today, "max_daily": max_daily, "user_id": user_id})
             return {"applied_count": 0, "daily_total": applied_today, "status": "QUOTA_FULL", "user_id": user_id}
 
-        ready_jobs = crud.list_jobs(db=db, limit=50, status="Ready", user_id=user_id)
+        ready_jobs = crud.list_jobs(db=db, limit=200, status="Ready", user_id=user_id)
         candidates = [
             j for j in ready_jobs
             if (j.evaluation and j.evaluation.match_score >= threshold_score)
             and "External Company Portal" not in (j.applications[0].notes if j.applications else "")
             and j.job_url
         ]
+        # High Score First so best ATS matches apply before hitting the 20/day cap
+        candidates.sort(
+            key=lambda j: (j.evaluation.match_score if j.evaluation else 0, j.id or 0),
+            reverse=True,
+        )
 
         if not candidates:
             logger.info(f"No unapplied 1-Click candidate jobs in Review queue for user {user_id}.")
@@ -490,8 +494,8 @@ async def discover_and_ingest(
     location: Optional[str] = None,
     locations: Optional[List[str]] = None,
     portals: Optional[List[str]] = None,
-    results_wanted: int = 10,
-    freshness_days: int = 1,
+    results_wanted: int = STANDARD_BATCH_LIMIT,
+    freshness_days: int = STANDARD_FRESHNESS_DAYS,
     experience_level: Optional[str] = None,
     min_match_score: int = READY_MATCH_THRESHOLD,
     max_jobs_to_process: Optional[int] = None,
@@ -547,7 +551,9 @@ async def discover_and_ingest(
 
         effective_portals = portals or ["naukri"]
         portal_names = ", ".join([p.title() for p in effective_portals])
-        freshness_label = f"Past {freshness_days * 24} Hours" if freshness_days == 1 else (f"Past {freshness_days} Days" if freshness_days > 0 else "All Time")
+        effective_freshness = STANDARD_FRESHNESS_DAYS
+        effective_results = STANDARD_BATCH_LIMIT
+        freshness_label = f"Past {effective_freshness} Days"
 
         progress_payload = {
             "stage": "scraping",
@@ -568,8 +574,8 @@ async def discover_and_ingest(
             location=location,
             locations=locations,
             portals=effective_portals,
-            results_per_portal=results_wanted,
-            freshness_days=freshness_days,
+            results_per_portal=effective_results,
+            freshness_days=effective_freshness,
             experience_level=eff_exp,
             deduplicate=True,
             user_id=user_id,

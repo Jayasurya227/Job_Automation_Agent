@@ -18,8 +18,22 @@ from datetime import datetime, timezone, timedelta
 from pathlib import Path
 from typing import Dict, Any, Optional, List
 
-from app.config import READY_MATCH_THRESHOLD, AUTOPILOT_AUTO_SUBMIT, BASE_DIR
-from app.core.user_storage import load_user_profile, save_user_profile
+from app.config import (
+    READY_MATCH_THRESHOLD,
+    AUTO_APPLY_MATCH_THRESHOLD,
+    STANDARD_FRESHNESS_DAYS,
+    STANDARD_DAILY_APPLY_CAP,
+    STANDARD_BATCH_LIMIT,
+    AUTOPILOT_AUTO_SUBMIT,
+    BASE_DIR,
+    is_user_execution_allowed,
+)
+from app.core.user_storage import (
+    load_user_profile,
+    save_user_profile,
+    get_user_resume,
+    get_user_browser_session_dir,
+)
 from app.db.session import SessionLocal
 from app.db.models import User
 from app.db import crud
@@ -33,6 +47,23 @@ IST_TIMEZONE = timezone(timedelta(hours=5, minutes=30), name="IST")
 def get_now_ist() -> datetime:
     """Returns the current timezone-aware datetime in Indian Standard Time (IST, UTC+05:30)."""
     return datetime.now(timezone.utc).astimezone(IST_TIMEZONE)
+
+
+def is_user_ready_for_autopilot(user_id: int) -> bool:
+    """Returns True only when execution is allowed AND user has both resume PDF and Naukri session."""
+    if not is_user_execution_allowed(user_id):
+        return False
+    try:
+        resume = get_user_resume(user_id)
+        if not (resume and resume.exists()):
+            return False
+        marker_file = get_user_browser_session_dir(user_id) / "session_verified.json"
+        if not marker_file.exists():
+            return False
+        data = json.loads(marker_file.read_text(encoding="utf-8"))
+        return bool(data.get("connected", False))
+    except Exception:
+        return False
 
 OFFICE_START_HOUR = 9   # 9:00 AM IST
 OFFICE_END_HOUR = 21    # 9:00 PM IST (21:00)
@@ -252,9 +283,9 @@ class AutoPilotScheduler:
             pass
 
         now = get_now_ist()
-        enabled = getattr(prefs, 'autopilot_enabled', False) if prefs else False
-        auto_score = getattr(prefs, 'autopilot_auto_apply_score', 70) if prefs else 70
-        max_apps = min(50, max(1, getattr(prefs, 'autopilot_max_daily_apps', 7) or 7)) if prefs else 7
+        enabled = getattr(prefs, 'autopilot_enabled', True) if prefs else True
+        auto_score = AUTO_APPLY_MATCH_THRESHOLD
+        max_apps = STANDARD_DAILY_APPLY_CAP
 
         is_office_hours = (OFFICE_START_HOUR <= now.hour < OFFICE_END_HOUR)
 
@@ -310,6 +341,14 @@ class AutoPilotScheduler:
                 "message": f"Auto-Pilot run is already in progress for User {user_id}."
             }
 
+        if not is_user_ready_for_autopilot(user_id):
+            logger.info(f"⏭️ [User {user_id}] Auto-Pilot skipped: Resume PDF and Naukri session are both required.")
+            return {
+                "status": "skipped_incomplete_setup",
+                "user_id": user_id,
+                "message": f"Upload Resume and connect Naukri before Auto-Pilot runs for User {user_id}."
+            }
+
         async with user_lock:
             state["is_executing"] = True
             start_time = get_now_ist()
@@ -341,9 +380,9 @@ class AutoPilotScheduler:
                 prefs = profile.preferences
                 target_roles = getattr(prefs, 'target_roles', []) or ["Junior AI Engineer", "Python Developer"]
                 locations = getattr(prefs, 'preferred_locations', []) or ["Hyderabad", "Bengaluru"]
-                freshness = getattr(prefs, 'freshness_days', 1)
-                auto_score = getattr(prefs, 'autopilot_auto_apply_score', 70)
-                max_daily = min(50, max(1, getattr(prefs, 'autopilot_max_daily_apps', 7) or 7))
+                freshness = STANDARD_FRESHNESS_DAYS
+                auto_score = AUTO_APPLY_MATCH_THRESHOLD
+                max_daily = STANDARD_DAILY_APPLY_CAP
 
                 from app.agent.booster import boost_naukri_profile_live
                 from app.agent.ingestion import process_1click_applications, discover_and_ingest
@@ -410,7 +449,7 @@ class AutoPilotScheduler:
                         location=search_loc,
                         locations=locations or None,
                         portals=["naukri"],
-                        results_wanted=20,
+                        results_wanted=STANDARD_BATCH_LIMIT,
                         freshness_days=freshness,
                         experience_level=exp_level,
                         min_match_score=READY_MATCH_THRESHOLD,
@@ -508,8 +547,11 @@ class AutoPilotScheduler:
                 return
 
             prof = load_user_profile(user_id)
-            if not getattr(prof.preferences, "autopilot_enabled", False):
+            if not getattr(prof.preferences, "autopilot_enabled", True):
                 logger.info(f"⏸️ [User {user_id}] Staggered run skipped because Auto-Pilot was turned off.")
+                return
+            if not is_user_ready_for_autopilot(user_id):
+                logger.info(f"⏭️ [User {user_id}] Staggered run skipped: Resume or Naukri session missing.")
                 return
 
             if self._has_active_autopilot_task(user_id):
@@ -542,7 +584,7 @@ class AutoPilotScheduler:
         for uid in active_user_ids:
             try:
                 prof = load_user_profile(uid)
-                if getattr(prof.preferences, "autopilot_enabled", False):
+                if getattr(prof.preferences, "autopilot_enabled", True) and is_user_ready_for_autopilot(uid):
                     pending = self._stagger_tasks.get(uid)
                     if (pending and not pending.done()) or self._has_active_autopilot_task(uid):
                         continue
@@ -591,7 +633,7 @@ class AutoPilotScheduler:
                         for uid in uids:
                             try:
                                 prof = load_user_profile(uid)
-                                if getattr(prof.preferences, "autopilot_enabled", False):
+                                if getattr(prof.preferences, "autopilot_enabled", True) and is_user_ready_for_autopilot(uid):
                                     logger.info(f"🌙 [User {uid}] 9:00 PM reached. Office hours closed. Auto-Pilot entering night standby.")
                                     # Preserve user's master preference (autopilot_enabled remains True so it wakes up at 9:00 AM)
                                     cutoff_payload = {
