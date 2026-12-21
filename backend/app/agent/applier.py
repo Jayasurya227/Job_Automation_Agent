@@ -452,6 +452,78 @@ class EasyApplyFiller:
 
         return False, False
 
+    def _is_naukri_login_prompt(self, page: Page) -> bool:
+        """Returns True if Naukri is prompting the candidate to log in or re-authenticate."""
+        login_selectors = [
+            "a#login_Layer:visible",
+            ".login-btn:visible",
+            "a:has-text('Login to apply'):visible",
+            "button:has-text('Login to apply'):visible",
+            "button:has-text('Register to apply'):visible",
+        ]
+        for sel in login_selectors:
+            try:
+                el = page.query_selector(sel)
+                if el and el.is_visible():
+                    return True
+            except Exception:
+                continue
+        return False
+
+    def _is_naukri_apply_confirmed(self, page: Page) -> bool:
+        """
+        Verifies genuine submission proof on Naukri without false positives on 'Apply'.
+        Matches '.already-applied', confirmation banners, or an exact 'Applied' button state.
+        """
+        confirmed_selectors = [
+            ".already-applied:visible",
+            "[class*='already-applied']:visible",
+            ".applied-message:visible",
+            "button:has-text('Already Applied'):visible",
+            "span:has-text('Already Applied'):visible",
+            "div:has-text('Application sent'):visible",
+            "div:has-text('successfully applied'):visible",
+            "div:has-text('Applied successfully'):visible",
+            "div:has-text('applied for this job'):visible",
+            "div:has-text('applied to this job'):visible",
+        ]
+        for sel in confirmed_selectors:
+            try:
+                el = page.query_selector(sel)
+                if el and el.is_visible():
+                    return True
+            except Exception:
+                continue
+
+        # Modern Naukri SPA shows a disabled/static 'Applied' button after submission
+        try:
+            for el in page.query_selector_all("button:visible, a#apply-button:visible, span.apply-button:visible"):
+                if not el.is_visible():
+                    continue
+                txt = re.sub(r"\s+", " ", (el.inner_text() or "").strip())
+                if re.fullmatch(r"(?:already\s+)?applied!?", txt, re.I):
+                    return True
+        except Exception:
+            pass
+        return False
+
+    def _has_naukri_open_apply_button(self, page: Page) -> bool:
+        """Returns True if an unsubmitted 'Apply' CTA button is still visible on the posting."""
+        try:
+            for el in page.query_selector_all("button:visible, a#apply-button:visible, a.apply-button:visible"):
+                if not el.is_visible():
+                    continue
+                txt = re.sub(r"\s+", " ", (el.inner_text() or "").strip())
+                if re.fullmatch(
+                    r"(?:apply(?:\s+on\s+(?:naukri|company\s+site))?|i\s+am\s+interested)",
+                    txt,
+                    re.I,
+                ):
+                    return True
+        except Exception:
+            pass
+        return False
+
     def _apply_naukri_live(
         self,
         page: Page,
@@ -518,28 +590,20 @@ class EasyApplyFiller:
                 error_message=f"Naukri verification required: {challenge}"
             )
 
-        # 2. Already Applied Check
-        already_applied_selectors = [
-            ".already-applied",
-            "button:has-text('Already Applied')",
-            "span:has-text('Already Applied')",
-            ".applied-message",
-        ]
-        for sel in already_applied_selectors:
-            elem = page.query_selector(sel)
-            if elem and elem.is_visible():
-                logger.info(f"[{tid}] Job already applied on Naukri.")
-                context.close()
-                return FormFillResult(
-                    status="ALREADY_APPLIED",
-                    thread_id=tid,
-                    job_title=job_title,
-                    company_name=company_name,
-                    error_message="Already marked as applied on candidate Naukri account."
-                )
+        # 2. Already Applied Check (detects 'Already Applied' and exact 'Applied' CTA state)
+        if self._is_naukri_apply_confirmed(page):
+            logger.info(f"[{tid}] Job already applied on Naukri.")
+            context.close()
+            return FormFillResult(
+                status="ALREADY_APPLIED",
+                thread_id=tid,
+                job_title=job_title,
+                company_name=company_name,
+                error_message="Already marked as applied on candidate Naukri account."
+            )
 
         # 3. Check if Login is Required (Session missing/expired)
-        if page.query_selector("a#login_Layer:visible, .login-btn:visible, a:has-text('Login to apply'):visible"):
+        if self._is_naukri_login_prompt(page):
             logger.warning(f"[{tid}] Naukri session not detected. Login required.")
             context.close()
             return FormFillResult(
@@ -683,16 +747,21 @@ class EasyApplyFiller:
                 error_message="Employer requires external redirection to complete application."
             )
 
-        # Check for immediate application success banner (Direct 1-Click without questions)
-        immediate_success = page.query_selector(
-            ".already-applied:visible, "
-            ".applied-message:visible, "
-            "div:has-text('Application sent'):visible, "
-            "div:has-text('successfully applied'):visible, "
-            "div:has-text('Applied successfully'):visible"
-        )
-        if immediate_success:
-            logger.info(f"[{tid}] Immediate application success message detected on page!")
+        # Post-Click Login / Auth Gate Check (catches sessions that prompt login only on Apply click)
+        if self._is_naukri_login_prompt(page):
+            logger.warning(f"[{tid}] Post-click Naukri login modal detected. Aborting apply cleanly.")
+            context.close()
+            return FormFillResult(
+                status="LOGIN_REQUIRED",
+                thread_id=tid,
+                job_title=job_title,
+                company_name=company_name,
+                error_message="Naukri prompted login after clicking Apply. Please re-connect Naukri in Settings."
+            )
+
+        # Check for immediate application success banner or button flip to 'Applied'
+        if self._is_naukri_apply_confirmed(page):
+            logger.info(f"[{tid}] Immediate application success confirmed on page!")
             context.close()
             return FormFillResult(
                 status="SUBMITTED",
@@ -704,9 +773,12 @@ class EasyApplyFiller:
             )
 
         # Check for questionnaire drawer or modern conversational chatbot
+        chatbot_opened = False
+        chatbot_confirmed = False
         drawer_sel = "._chatBotContainer, .chatbot_drawer, .drawer-wrapper, .apply-modal-wrapper, .bot-drawer"
         drawer = page.query_selector(drawer_sel)
         if drawer and drawer.is_visible():
+            chatbot_opened = True
             logger.info(f"[{tid}] Naukri questionnaire drawer detected. Auto-answering screening fields with AI LLM Brain...")
             for turn in range(1, 10):
                 page.wait_for_timeout(1500)
@@ -718,6 +790,7 @@ class EasyApplyFiller:
                 cb_raw = cb.inner_text() or ""
                 cb_text = cb_raw.lower()
                 if any(w in cb_text for w in ["successfully applied", "application sent", "applied for the job", "applied to this job", "has been sent"]):
+                    chatbot_confirmed = True
                     logger.info(f"[{tid}] Application success message detected in chatbot!")
                     break
 
@@ -928,17 +1001,45 @@ class EasyApplyFiller:
                         logger.debug(f"[{tid}] Save click notice: {save_err}")
                     page.wait_for_timeout(2500)
 
-        page.wait_for_timeout(2000)
-        context.close()
-        logger.info(f"[{tid}] Naukri application submitted successfully.")
+        # Strict Post-Submit Proof Gate: never report SUBMITTED unless Naukri visibly confirms it
+        page.wait_for_timeout(2500)
+        if self._is_naukri_login_prompt(page):
+            logger.warning(f"[{tid}] Post-submit Naukri login modal detected. Marking LOGIN_REQUIRED.")
+            context.close()
+            return FormFillResult(
+                status="LOGIN_REQUIRED",
+                thread_id=tid,
+                job_title=job_title,
+                company_name=company_name,
+                error_message="Naukri session requires login before application can be submitted.",
+            )
 
+        if chatbot_confirmed or self._is_naukri_apply_confirmed(page):
+            logger.info(f"[{tid}] Naukri application confirmed submitted on page.")
+            context.close()
+            return FormFillResult(
+                status="SUBMITTED",
+                thread_id=tid,
+                job_title=job_title,
+                company_name=company_name,
+                confirmation_snapshot_path=None,
+                steps_traversed=1,
+            )
+
+        still_open = self._has_naukri_open_apply_button(page)
+        logger.warning(
+            f"[{tid}] Naukri application NOT confirmed on page "
+            f"(open_apply_visible={still_open}, chatbot_opened={chatbot_opened}). Keeping job in Ready."
+        )
+        err_snap = self._capture_error_snapshot(page, tid, "err_unconfirmed")
+        context.close()
         return FormFillResult(
-            status="SUBMITTED",
+            status="APPLY_NOT_CONFIRMED",
             thread_id=tid,
             job_title=job_title,
             company_name=company_name,
-            confirmation_snapshot_path=None,
-            steps_traversed=1
+            snapshot_path=err_snap,
+            error_message="Naukri did not confirm submission (Apply button remained open or confirmation banner absent).",
         )
 
     def _apply_indeed_live(
